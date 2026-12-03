@@ -66,6 +66,18 @@ export interface MarketingWorkflowStackProps extends StackProps {
   readonly deployWebapp?: boolean;
   /** Email subscribed to the workload alarm topic (run failures, DLQ). */
   readonly alarmEmail?: string;
+  /**
+   * Alternative agent manifest (absolute or cwd-relative path) replacing the
+   * bundled workload.yaml — e.g. a customer-specific demo roster. It must keep
+   * the same agent names: the gateway tools' Cedar scopes reference them.
+   */
+  readonly workloadFile?: string;
+  /**
+   * Workload name (resource tags, KMS key description, CloudWatch dashboard
+   * name). Default 'marketing-workflow'. Dashboard names are account-global,
+   * so a second stack in the same account needs a different value.
+   */
+  readonly workloadName?: string;
 }
 
 /** Secret name convention for the demo tool keys (populate before first run). */
@@ -233,7 +245,9 @@ export class MarketingWorkflowStack extends Stack {
     // (Python-first teams never touch TS), validated against the same zod
     // schema TS configs use — a bad manifest fails synth, not deploy.
     const manifest = loadWorkloadManifest(
-      path.join(workloadRoot(), 'workload.yaml'),
+      props.workloadFile
+        ? path.resolve(props.workloadFile)
+        : path.join(workloadRoot(), 'workload.yaml'),
       { gateways: { default: gateway.gatewayArn } },
     );
     // Planner model is a deploy-time choice (the deep-tier inference profile
@@ -247,7 +261,7 @@ export class MarketingWorkflowStack extends Stack {
           : agent,
     );
     const foundation = new AgenticFoundation(this, 'Workload', {
-      workloadName: 'marketing-workflow',
+      workloadName: props.workloadName ?? 'marketing-workflow',
       defaultModelId: props.defaultModelId,
       ...(props.modelCatalog ? { modelCatalog: props.modelCatalog } : {}),
       agents,
