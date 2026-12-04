@@ -145,6 +145,13 @@ export class AgenticApi extends Construct {
       foundation.workflow.modelCatalog.length > 0
         ? { MODEL_CATALOG: JSON.stringify(foundation.workflow.modelCatalog) }
         : {};
+    // Dynamic agents (D-34): the planner-job and router only need to know
+    // the feature is on (grounding, validation, catalog routes). They never
+    // invoke the dynamic_agent harness, so nothing is granted on it; only
+    // the interpreter's state machine does.
+    const dynamicAgentEnv: Record<string, string> = foundation.dynamicAgent
+      ? { DYNAMIC_AGENT_HARNESS_ARN: foundation.dynamicAgent.harnessArn }
+      : {};
 
     this.plannerJobFunction = new lambda.Function(this, 'PlannerJobFn', {
       runtime: lambda.Runtime.NODEJS_22_X,
@@ -157,6 +164,7 @@ export class AgenticApi extends Construct {
         PLANNER_HARNESS_ARN: planner.harnessArn,
         WORKER_HARNESS_MAP: workerMapJson,
         ...modelCatalogEnv,
+        ...dynamicAgentEnv,
       },
       description: 'Agentic API: async plan drafting via the planner harness',
       // Sampled trace context for planner invocations (GenAI Observability
@@ -179,6 +187,7 @@ export class AgenticApi extends Construct {
         BUCKET_NAME: foundation.artifactsBucket.bucketName,
         WORKER_HARNESS_MAP: workerMapJson,
         ...modelCatalogEnv,
+        ...dynamicAgentEnv,
         PLANNER_JOB_FUNCTION_NAME: this.plannerJobFunction.functionName,
         ...(reportChat
           ? { REPORT_CHAT_HARNESS_ARN: reportChat.harnessArn }

@@ -288,3 +288,70 @@ describe('AgenticApi', () => {
     );
   });
 });
+describe('AgenticApi with a dynamic_agent harness (D-34)', () => {
+  function synthWithDynamic() {
+    const app = new App();
+    const stack = new Stack(app, 'ApiDynamicStack');
+    const foundation = new AgenticFoundation(stack, 'Workload', {
+      workloadName: 'marketing-workflow',
+      defaultModelId: MODEL_ID,
+      agents: [
+        { name: 'planner', instructions: 'Decompose goals into plans.' },
+        { name: 'web_research', instructions: 'Research the web.' },
+        { name: 'report_generator', instructions: 'Assemble briefs.' },
+        { name: 'report_chat', instructions: 'Answer questions about reports.' },
+        {
+          name: 'dynamic_agent',
+          instructions: 'Base rules.',
+          tools: [{ type: 'agentcore_browser' }, { type: 'agentcore_code_interpreter' }],
+        },
+      ],
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    new AgenticApi(stack, 'Api', { foundation });
+    return Template.fromStack(stack);
+  }
+  /** The policy attached to the role whose logical id contains `fnId`. */
+  function policyOf(template: Template, fnId: string): string {
+    const policy = Object.values(template.findResources('AWS::IAM::Policy')).find((p) =>
+      JSON.stringify((p as { Properties: { Roles: unknown } }).Properties.Roles).includes(fnId),
+    );
+    expect(policy).toBeDefined();
+    return JSON.stringify(policy);
+  }
+  function envOf(template: Template, description: string): Record<string, unknown> {
+    const fn = Object.values(template.findResources('AWS::Lambda::Function')).find((f) =>
+      JSON.stringify(f).includes(description),
+    ) as { Properties: { Environment: { Variables: Record<string, unknown> } } };
+    return fn.Properties.Environment.Variables;
+  }
+  it('passes DYNAMIC_AGENT_HARNESS_ARN to the router and planner-job', () => {
+    const template = synthWithDynamic();
+    expect(envOf(template, 'workflow/schedule/run/artifact routes')).toHaveProperty(
+      'DYNAMIC_AGENT_HARNESS_ARN',
+    );
+    expect(envOf(template, 'async plan drafting')).toHaveProperty('DYNAMIC_AGENT_HARNESS_ARN');
+    // dynamic_agent is not a worker the API can name.
+    expect(
+      JSON.stringify(envOf(template, 'workflow/schedule/run/artifact routes').WORKER_HARNESS_MAP),
+    ).not.toContain('dynamic_agent');
+  });
+  it('grants neither the router nor the planner-job invoke on the dynamic_agent harness', () => {
+    const template = synthWithDynamic();
+    const harnesses = template.findResources('AWS::BedrockAgentCore::Harness');
+    const dynamicLogicalId = Object.entries(harnesses).find(
+      ([, res]) =>
+        (res as { Properties: { HarnessName: string } }).Properties.HarnessName === 'dynamic_agent',
+    )![0];
+    const routerPolicy = policyOf(template, 'RouterFn');
+    const plannerJobPolicy = policyOf(template, 'PlannerJobFn');
+    expect(routerPolicy).not.toContain(dynamicLogicalId);
+    expect(plannerJobPolicy).not.toContain(dynamicLogicalId);
+    // Still no control-plane surface anywhere.
+    const policies = JSON.stringify(template.findResources('AWS::IAM::Policy'));
+    expect(policies).not.toContain('CreateHarness');
+    expect(policies).not.toContain('states:CreateStateMachine');
+    expect(policies).not.toContain('iam:CreateRole');
+    expect(policies).not.toContain('lambda:CreateFunction');
+  });
+});
