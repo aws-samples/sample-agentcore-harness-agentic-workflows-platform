@@ -25,6 +25,7 @@ import { generatePlan } from './lib/planner-client';
 import {
   loadAgentConfig,
   loadDeployedWorkerCatalog,
+  loadDynamicPlanningContext,
   loadEffectiveModelCatalog,
   resolveModelInvocation,
 } from './lib/runtime-config';
@@ -83,6 +84,8 @@ export async function handler(event: PrepareRunEvent): Promise<PrepareRunResult>
     const workerCatalog = await loadDeployedWorkerCatalog(tableName);
     const modelCatalog = await loadEffectiveModelCatalog(tableName);
     const plannerConfig = await loadAgentConfig(tableName, 'planner');
+    // Undefined when the deployment has no dynamic_agent harness.
+    const dynamic = await loadDynamicPlanningContext(tableName);
     const generated = await generatePlan({
       plannerHarnessArn: plannerArn,
       goal: String(meta.Item.goal ?? ''),
@@ -97,6 +100,7 @@ export async function handler(event: PrepareRunEvent): Promise<PrepareRunResult>
         return model ? { model } : {};
       })(),
       sessionId: `${runId}-replanner`,
+      ...(dynamic ? { dynamic, workflowId } : {}),
     });
     plan = generated.plan;
     planVersion = Number(meta.Item.latestVersion ?? 0);
