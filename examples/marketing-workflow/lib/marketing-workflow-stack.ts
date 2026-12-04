@@ -3,7 +3,7 @@
  * pattern, full stack in ap-southeast-2:
  *
  *   Gateway (IAM/SigV4) + per-tool targets (Tavily via its hosted MCP
- *   server; one Lambda per executor tool, exact-secret IAM)  →  5 harness agents
+ *   server; one Lambda per executor tool, exact-secret IAM)  →  11 harness agents
  *   →  AgenticFoundation (interpreter, scheduler, observability)
  *   →  AgenticApi (Cognito + HTTP API)  →  webapp hosting (CloudFront + S3)
  *
@@ -31,6 +31,7 @@ import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import type { Construct } from 'constructs';
 import {
   AgenticFoundation,
+  DYNAMIC_AGENT_NAME,
   GatewayMcpServerTarget,
   GatewayToolTarget,
   loadWorkloadManifest,
@@ -70,6 +71,8 @@ export interface MarketingWorkflowStackProps extends StackProps {
    * Alternative agent manifest (absolute or cwd-relative path) replacing the
    * bundled workload.yaml — e.g. a customer-specific demo roster. It must keep
    * the same agent names: the gateway tools' Cedar scopes reference them.
+   * Omitting the `dynamic_agent` entry turns the dynamic-agent feature off
+   * (plans may then use only the manifest's workers).
    */
   readonly workloadFile?: string;
   /**
@@ -122,11 +125,15 @@ export class MarketingWorkflowStack extends Stack {
           credentialParameterName: 'tavilyApiKey',
         }),
       },
+      // dynamic_agent: the shared harness for planner-defined dynamic
+      // agents attaches every gateway tool (D-34). Cedar is recorded intent
+      // only (D-07), as for the workers.
       cedarScope: [
         'audience_insight',
         'brand_intelligence',
         'competitor_intelligence',
         'compliance_check',
+        DYNAMIC_AGENT_NAME,
       ],
     });
 
@@ -151,6 +158,7 @@ export class MarketingWorkflowStack extends Stack {
           'audience_insight',
           'brand_intelligence',
           'competitor_intelligence',
+          DYNAMIC_AGENT_NAME,
         ],
       },
       {
@@ -160,7 +168,7 @@ export class MarketingWorkflowStack extends Stack {
           ENSEMBLEDATA_SECRET_NAME: `${MARKETING_SECRET_PREFIX}ensembledata-api-key`,
         },
         secretName: `${MARKETING_SECRET_PREFIX}ensembledata-api-key`,
-        cedarScope: ['audience_insight', 'brand_intelligence'],
+        cedarScope: ['audience_insight', 'brand_intelligence', DYNAMIC_AGENT_NAME],
         memorySize: 512, // social payloads are heavy pre-slimming
       },
     ];
@@ -231,7 +239,7 @@ export class MarketingWorkflowStack extends Stack {
           ),
         ]),
       ),
-      cedarScope: ['market_analytics'],
+      cedarScope: ['market_analytics', DYNAMIC_AGENT_NAME],
     });
 
     // patent_search is shipped but not registered by default — its handler

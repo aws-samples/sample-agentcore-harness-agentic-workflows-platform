@@ -1,11 +1,12 @@
 import { App, RemovalPolicy } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
+import { GatewayMcpServerTarget, GatewayToolTarget } from '@agentic-platform/constructs';
 import { MarketingWorkflowStack } from '../lib/marketing-workflow-stack';
 
 const MODEL_ID = 'apac.anthropic.claude-sonnet-test';
 
-function synth(): Template {
+function synthStack(): { stack: MarketingWorkflowStack; template: Template } {
   const app = new App();
   const stack = new MarketingWorkflowStack(app, 'MarketingWorkflowTest', {
     defaultModelId: MODEL_ID,
@@ -13,15 +14,19 @@ function synth(): Template {
     deployWebapp: false,
     env: { account: '123456789012', region: 'ap-southeast-2' },
   });
-  return Template.fromStack(stack);
+  return { stack, template: Template.fromStack(stack) };
+}
+function synth(): Template {
+  return synthStack().template;
 }
 
 describe('MarketingWorkflowStack', () => {
   it('provisions the full marketing-workflow workload from configuration alone', () => {
     const template = synth();
-    // 10 agents: planner + product_expert + 5 marketing workers + strategist
-    // + report generator + report_chat (API-only, not a worker).
-    template.resourceCountIs('AWS::BedrockAgentCore::Harness', 10);
+    // 11 agents: planner + product_expert + 5 marketing workers + strategist
+    // + report generator + report_chat (API-only, not a worker) +
+    // dynamic_agent (shared harness for planner-defined agents, not a worker).
+    template.resourceCountIs('AWS::BedrockAgentCore::Harness', 11);
     template.resourceCountIs('AWS::BedrockAgentCore::Gateway', 1);
     // Independent tool targets (D-25): Tavily's hosted MCP server + one
     // Lambda target per executor tool (incl. the Python currency_rates).
@@ -215,6 +220,48 @@ describe('MarketingWorkflowStack', () => {
     });
   });
 
+  it('declares the dynamic_agent harness with every tool and summarization-only memory (D-34)', () => {
+    const template = synth();
+    template.hasResourceProperties('AWS::BedrockAgentCore::Harness', {
+      HarnessName: 'dynamic_agent',
+      Tools: Match.arrayWith([
+        Match.objectLike({ Type: 'agentcore_gateway' }),
+        Match.objectLike({ Type: 'agentcore_browser' }),
+        Match.objectLike({ Type: 'agentcore_code_interpreter' }),
+      ]),
+      // D-24: the harness exposes every tool; per-agent tools are prompt
+      // guidance only.
+      AllowedTools: ['*'],
+      // No SEMANTIC memory: every dynamic agent shares this actor.
+      Memory: { ManagedMemoryConfiguration: { Strategies: ['SUMMARIZATION'] } },
+    });
+  });
+  it('keeps dynamic_agent out of the worker map but tells the API it exists', () => {
+    const template = synth();
+    const functions = Object.values(template.findResources('AWS::Lambda::Function')) as Array<{
+      Properties: { Environment?: { Variables: Record<string, unknown> } };
+    }>;
+    const envOf = (description: string) =>
+      functions.find((fn) => JSON.stringify(fn).includes(description))!.Properties
+        .Environment!.Variables;
+    const router = envOf('workflow/schedule/run/artifact routes');
+    expect(JSON.stringify(router.WORKER_HARNESS_MAP)).not.toContain('dynamic_agent');
+    expect(router).toHaveProperty('DYNAMIC_AGENT_HARNESS_ARN');
+    expect(envOf('async plan drafting')).toHaveProperty('DYNAMIC_AGENT_HARNESS_ARN');
+  });
+  it('lists dynamic_agent in every gateway target\'s Cedar scope', () => {
+    const { stack } = synthStack();
+    const targets = stack.node
+      .findAll()
+      .filter(
+        (node): node is GatewayToolTarget | GatewayMcpServerTarget =>
+          node instanceof GatewayToolTarget || node instanceof GatewayMcpServerTarget,
+      );
+    expect(targets).toHaveLength(4);
+    for (const target of targets) {
+      expect(target.cedarScope, target.node.path).toContain('dynamic_agent');
+    }
+  });
   it('keeps the D10 posture across the whole app stack', () => {
     const template = synth();
     const policies = JSON.stringify(template.findResources('AWS::IAM::Policy'));
