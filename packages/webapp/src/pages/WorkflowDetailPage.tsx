@@ -3,6 +3,8 @@
  * pairs, plan drafting (202 + 3s poll), plan review/edit, schedule form, and
  * the runs table (5s auto-refresh). "Delete workflow" (owner-or-admin) hard
  * deletes via DELETE /workflows/{id} behind a type-to-confirm modal.
+ * Dynamic agents the saved plan defines (D-34) are listed under the plan,
+ * with an admin "Promote" action into the reusable catalog.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -29,13 +31,22 @@ import Toggle from '@cloudscape-design/components/toggle';
 import {
   api,
   ApiError,
+  type DynamicAgent,
   type FailurePolicy,
   type PlanDraftJob,
   type RunSummary,
+  type SettingsResponse,
   type WorkflowSummary,
 } from '../api';
 import { isAdminUser, tokenClaims } from '../auth';
 import PlanEditor from '../components/PlanEditor';
+import PromoteDynamicAgentModal from '../components/PromoteDynamicAgentModal';
+import {
+  activeCatalogNames,
+  systemWorkerOptions,
+  toolGuidanceLabel,
+  workerKind,
+} from '../dynamicAgents';
 import { RunStatus } from '../components/status';
 import { formatDateTime } from '../format';
 import { useRecordVisit } from '../recents';
@@ -79,6 +90,9 @@ export default function WorkflowDetailPage() {
   const [editPlanMode, setEditPlanMode] = useState<'static' | 'replan-each-run'>('static');
   const [editFailurePolicy, setEditFailurePolicy] = useState<FailurePolicy>('contain');
   const [editMaxAttempts, setEditMaxAttempts] = useState('3');
+  // Settings drive worker-kind labels and the admin promote action.
+  const [settings, setSettings] = useState<SettingsResponse | null>(null);
+  const [promoting, setPromoting] = useState<DynamicAgent | null>(null);
   const draftTimer = useRef<number | null>(null);
   // Don't let the 5s poll clobber in-progress schedule edits — form state
   // and server state stay separate.
@@ -105,6 +119,17 @@ export default function WorkflowDetailPage() {
     }, RUNS_POLL_MS);
     return () => window.clearInterval(timer);
   }, [refresh]);
+
+  const loadSettings = useCallback(() => {
+    api
+      .getSettings()
+      .then(setSettings)
+      .catch(() => setSettings(null));
+  }, []);
+
+  useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
 
   useEffect(
     () => () => {
@@ -303,12 +328,19 @@ export default function WorkflowDetailPage() {
   const drafting =
     !!draftJob && (draftJob.status === 'pending' || draftJob.status === 'running');
   const hasPlan = workflow.latestVersion >= 1;
+  const catalogNames = activeCatalogNames(settings?.dynamicAgentCatalog);
+  const workerLabel = (worker: string) => {
+    const kind = workerKind(plan, worker, catalogNames);
+    return kind === 'system' ? worker : `${worker} · ${kind}`;
+  };
+  const planDynamicAgents = plan?.dynamicAgents ?? [];
+  const canPromote = Boolean(settings?.isAdmin && settings.dynamicAgentsEnabled);
   const planRows: PlanRow[] = plan
     ? [
         ...plan.tasks.map((task) => ({
           id: task.id,
           name: task.name,
-          worker: task.worker,
+          worker: workerLabel(task.worker),
           tools: task.allowedTools.join(', ') || '—',
           model: task.modelOverride ?? 'worker default',
           after: task.dependsOn.join(', ') || '—',
@@ -644,27 +676,76 @@ export default function WorkflowDetailPage() {
                 }}
               />
             ) : plan ? (
-              <Table
-                variant="embedded"
-                items={planRows}
-                trackBy="id"
-                columnDefinitions={[
-                  {
-                    id: 'name',
-                    header: 'Task',
-                    cell: (row) =>
-                      row.id === '__report' ? (
-                        <Box fontWeight="bold">{row.name}</Box>
-                      ) : (
-                        row.name
-                      ),
-                  },
-                  { id: 'worker', header: 'Worker', cell: (row) => row.worker },
-                  { id: 'tools', header: 'Tools', cell: (row) => row.tools },
-                  { id: 'model', header: 'Model', cell: (row) => row.model },
-                  { id: 'after', header: 'After', cell: (row) => row.after },
-                ]}
-              />
+              <SpaceBetween size="l">
+                <Table
+                  variant="embedded"
+                  items={planRows}
+                  trackBy="id"
+                  columnDefinitions={[
+                    {
+                      id: 'name',
+                      header: 'Task',
+                      cell: (row) =>
+                        row.id === '__report' ? (
+                          <Box fontWeight="bold">{row.name}</Box>
+                        ) : (
+                          row.name
+                        ),
+                    },
+                    { id: 'worker', header: 'Worker', cell: (row) => row.worker },
+                    { id: 'tools', header: 'Tools', cell: (row) => row.tools },
+                    { id: 'model', header: 'Model', cell: (row) => row.model },
+                    { id: 'after', header: 'After', cell: (row) => row.after },
+                  ]}
+                />
+                {planDynamicAgents.length > 0 && (
+                  <Table
+                    variant="embedded"
+                    items={planDynamicAgents}
+                    trackBy="name"
+                    header={
+                      <Header
+                        variant="h3"
+                        counter={`(${planDynamicAgents.length})`}
+                        description="Specialists this plan defines. They run on the shared dynamic_agent harness; promote one to offer it to the planner for every workflow."
+                      >
+                        Dynamic agents
+                      </Header>
+                    }
+                    columnDefinitions={[
+                      { id: 'name', header: 'Name', cell: (agent) => agent.name },
+                      {
+                        id: 'basedOn',
+                        header: 'Derived from',
+                        cell: (agent) => agent.basedOn ?? '—',
+                      },
+                      {
+                        id: 'model',
+                        header: 'Model',
+                        cell: (agent) => agent.model ?? 'dynamic agent default',
+                      },
+                      {
+                        id: 'tools',
+                        header: 'Tools',
+                        cell: (agent) => toolGuidanceLabel(agent.tools),
+                      },
+                      ...(canPromote
+                        ? [
+                            {
+                              id: 'actions',
+                              header: 'Actions',
+                              cell: (agent: DynamicAgent) => (
+                                <Button variant="inline-link" onClick={() => setPromoting(agent)}>
+                                  Promote
+                                </Button>
+                              ),
+                            },
+                          ]
+                        : []),
+                    ]}
+                  />
+                )}
+              </SpaceBetween>
             ) : (
               !drafting && (
                 <Box color="text-body-secondary">
@@ -674,6 +755,30 @@ export default function WorkflowDetailPage() {
             )}
           </SpaceBetween>
         </Container>
+
+        {promoting && settings && (
+          <PromoteDynamicAgentModal
+            visible
+            agent={promoting}
+            source={{
+              workflowId,
+              planVersion: workflow.latestVersion,
+              agentName: promoting.name,
+            }}
+            modelCatalog={settings.org.modelCatalog ?? settings.deployedModelCatalog ?? []}
+            tools={settings.dynamicAgentTools ?? []}
+            systemWorkers={systemWorkerOptions(settings.agents)}
+            onDismiss={() => setPromoting(null)}
+            onPromoted={(saved) => {
+              setPromoting(null);
+              notify({
+                type: 'success',
+                content: `Promoted "${saved.name}" to the dynamic agent catalog — the planner sees it on the next draft or run.`,
+              });
+              loadSettings();
+            }}
+          />
+        )}
 
         <Container
           header={

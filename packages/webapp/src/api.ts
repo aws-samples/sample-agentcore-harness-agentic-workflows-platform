@@ -2,10 +2,20 @@
  * Typed API client. Attaches the Cognito id token; 401s clear
  * the session and bounce to login.
  */
-import type { PlanDocument, PlanDraftProgress } from '@agentic-platform/plan-schema';
+import type {
+  CatalogAgentRecord,
+  DynamicAgent,
+  PlanDocument,
+  PlanDraftProgress,
+} from '@agentic-platform/plan-schema';
 import { currentToken, signOut } from './auth';
 import { loadConfig } from './config';
+import type { CatalogAgentBody } from './dynamicAgents';
 import { readSseEvents } from './sse';
+
+export type { DynamicAgent };
+/** A promoted dynamic agent as GET /settings returns it (D-34). */
+export type CatalogAgent = CatalogAgentRecord;
 
 export type FailurePolicy = 'contain' | 'fail-fast' | 'retry-run';
 
@@ -69,6 +79,12 @@ export interface SettingsResponse {
   org: OrgSettings;
   deployedModelCatalog: CatalogModelEntry[];
   isAdmin: boolean;
+  /** Optional so an API without dynamic agents still renders. */
+  dynamicAgentsEnabled?: boolean;
+  /** Tools a dynamic agent's advisory `tools` list may name. */
+  dynamicAgentTools?: string[];
+  /** Promoted dynamic agents, every status, sorted by name. */
+  dynamicAgentCatalog?: CatalogAgent[];
 }
 
 export interface RunSummary {
@@ -90,6 +106,10 @@ export interface RunDetail extends RunSummary {
   reportArtifactKey?: string;
   /** Edit history (absent until the first user edit; v1 is implied). */
   reportVersions?: ReportVersion[];
+  /** Dynamic agents defined by the plan this run executed. */
+  dynamicAgents?: DynamicAgent[];
+  /** Worker of each plan task, keyed by task id. */
+  taskWorkers?: Record<string, string>;
 }
 
 export interface TaskView {
@@ -522,4 +542,20 @@ export const api = {
     ),
   putOrgSettings: (patch: OrgSettingsPatch) =>
     request<OrgSettingsPatch & { verified?: boolean }>('PUT', '/settings/org', patch),
+  /**
+   * Promote a plan's dynamic agent into the catalog (body carries `source`),
+   * or edit/restore a catalog agent (body carries `baseVersion`). Admin only.
+   */
+  putCatalogAgent: (name: string, body: CatalogAgentBody) =>
+    request<CatalogAgent>(
+      'PUT',
+      `/settings/dynamic-agents/${encodeURIComponent(name)}`,
+      body,
+    ),
+  /** Retire a catalog agent (kept for history; restore with putCatalogAgent). */
+  retireCatalogAgent: (name: string) =>
+    request<{ name: string; status: 'retired' }>(
+      'DELETE',
+      `/settings/dynamic-agents/${encodeURIComponent(name)}`,
+    ),
 };

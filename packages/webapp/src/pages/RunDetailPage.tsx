@@ -2,7 +2,8 @@
  * Run detail: live status header, task-progress bar, overview key-value
  * pairs (token usage / duration), tasks table with the pinned report row,
  * and an inline artifact viewer with markdown rendering and .md download.
- * Polls every 5s while running.
+ * Polls every 5s while running. A replanned run lists the dynamic agents its
+ * plan generated (D-34): nobody reviewed them, so an admin may promote one.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -18,11 +19,24 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import Spinner from '@cloudscape-design/components/spinner';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table from '@cloudscape-design/components/table';
-import { api, type RunDetail, type TaskView } from '../api';
+import {
+  api,
+  type DynamicAgent,
+  type RunDetail,
+  type SettingsResponse,
+  type TaskView,
+} from '../api';
 import { isAdminUser, tokenClaims } from '../auth';
 import Markdown from '../components/Markdown';
+import PromoteDynamicAgentModal from '../components/PromoteDynamicAgentModal';
 import ReportWorkspace from '../components/ReportWorkspace';
 import { RunStatus, TaskStatus } from '../components/status';
+import {
+  activeCatalogNames,
+  systemWorkerOptions,
+  toolGuidanceLabel,
+  workerKind,
+} from '../dynamicAgents';
 import { durationBetween, formatCount, formatDateTime } from '../format';
 import { useRecordVisit } from '../recents';
 import { useShell } from '../shell/AppShell';
@@ -36,7 +50,7 @@ interface ArtifactState {
 
 export default function RunDetailPage() {
   const { runId = '' } = useParams();
-  const { setBreadcrumbs } = useShell();
+  const { setBreadcrumbs, notify } = useShell();
   const [run, setRun] = useState<RunDetail | null>(null);
   const [tasks, setTasks] = useState<TaskView[]>([]);
   const [workflowName, setWorkflowName] = useState<string | null>(null);
@@ -44,6 +58,16 @@ export default function RunDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [artifact, setArtifact] = useState<ArtifactState | null>(null);
   const reportRef = useRef<HTMLDivElement | null>(null);
+  // Settings drive worker-kind labels and the admin promote action.
+  const [settings, setSettings] = useState<SettingsResponse | null>(null);
+  const [promoting, setPromoting] = useState<DynamicAgent | null>(null);
+
+  useEffect(() => {
+    api
+      .getSettings()
+      .then(setSettings)
+      .catch(() => setSettings(null));
+  }, []);
 
   const refresh = useCallback(async () => {
     const result = await api.getRun(runId);
@@ -175,6 +199,20 @@ export default function RunDetailPage() {
     reportRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
+  const generatedAgents = run.replanned ? (run.dynamicAgents ?? []) : [];
+  const canPromote = Boolean(settings?.isAdmin && settings.dynamicAgentsEnabled);
+  const catalogNames = activeCatalogNames(settings?.dynamicAgentCatalog);
+  const tasksUsing = (agentName: string) =>
+    Object.entries(run.taskWorkers ?? {})
+      .filter(([, worker]) => worker === agentName)
+      .map(([taskId]) => taskId);
+  const workerLabel = (taskId: string) => {
+    const worker = run.taskWorkers?.[taskId];
+    if (!worker) return '—';
+    const kind = workerKind({ dynamicAgents: run.dynamicAgents }, worker, catalogNames);
+    return kind === 'system' ? worker : `${worker} · ${kind}`;
+  };
+
   const finished = tasks.filter((task) =>
     ['succeeded', 'failed', 'skipped'].includes(task.status),
   ).length;
@@ -284,6 +322,7 @@ export default function RunDetailPage() {
               cell: (task) =>
                 task.taskId === '__report' ? <Box fontWeight="bold">report</Box> : task.taskId,
             },
+            { id: 'worker', header: 'Worker', cell: (task) => workerLabel(task.taskId) },
             { id: 'status', header: 'Status', cell: (task) => <TaskStatus status={task.status} /> },
             { id: 'detail', header: 'Detail', cell: (task) => task.statusReason ?? '—' },
             {
@@ -325,6 +364,77 @@ export default function RunDetailPage() {
             </Box>
           }
         />
+
+        {generatedAgents.length > 0 && (
+          <Container
+            header={
+              <Header
+                variant="h2"
+                counter={`(${generatedAgents.length})`}
+                description="The planner defined these dynamic agents while replanning this run. Nobody reviewed them before they ran."
+              >
+                Generated this run (not reviewed)
+              </Header>
+            }
+          >
+            <Table
+              variant="embedded"
+              items={generatedAgents}
+              trackBy="name"
+              columnDefinitions={[
+                { id: 'name', header: 'Name', cell: (agent) => agent.name },
+                { id: 'basedOn', header: 'Derived from', cell: (agent) => agent.basedOn ?? '—' },
+                {
+                  id: 'model',
+                  header: 'Model',
+                  cell: (agent) => agent.model ?? 'dynamic agent default',
+                },
+                { id: 'tools', header: 'Tools', cell: (agent) => toolGuidanceLabel(agent.tools) },
+                {
+                  id: 'usedBy',
+                  header: 'Used by tasks',
+                  cell: (agent) => tasksUsing(agent.name).join(', ') || '—',
+                },
+                ...(canPromote
+                  ? [
+                      {
+                        id: 'actions',
+                        header: 'Actions',
+                        cell: (agent: DynamicAgent) => (
+                          <Button variant="inline-link" onClick={() => setPromoting(agent)}>
+                            Promote
+                          </Button>
+                        ),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          </Container>
+        )}
+
+        {promoting && settings && (
+          <PromoteDynamicAgentModal
+            visible
+            agent={promoting}
+            source={{ workflowId: run.workflowId, runId: run.runId, agentName: promoting.name }}
+            modelCatalog={settings.org.modelCatalog ?? settings.deployedModelCatalog ?? []}
+            tools={settings.dynamicAgentTools ?? []}
+            systemWorkers={systemWorkerOptions(settings.agents)}
+            onDismiss={() => setPromoting(null)}
+            onPromoted={(saved) => {
+              setPromoting(null);
+              notify({
+                type: 'success',
+                content: `Promoted "${saved.name}" to the dynamic agent catalog — the planner sees it on the next draft or run.`,
+              });
+              api
+                .getSettings()
+                .then(setSettings)
+                .catch(() => undefined);
+            }}
+          />
+        )}
 
         {artifact && (
           <Container
