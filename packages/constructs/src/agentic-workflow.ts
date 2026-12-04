@@ -59,6 +59,18 @@ export interface AgenticWorkflowProps {
    */
   readonly planner?: HarnessAgent | string;
   /**
+   * Shared harness that runs planner-defined dynamic agents and promoted
+   * catalog agents with per-invocation prompt and model overrides. When
+   * omitted, dynamic agents are disabled. Never part of `workers`.
+   */
+  readonly dynamicAgent?: HarnessAgent | string;
+  /**
+   * Dedicated retrier for harness throttling errors, added before the
+   * generic retrier (15s interval, backoff 2, 2-minute max delay, full
+   * jitter). Default: unset.
+   */
+  readonly throttleRetry?: { errors: string[]; maxAttempts?: number };
+  /**
    * Bedrock models the planner may assign per task via `modelOverride`
    *, each with complexity guidance (e.g. "fast — simple extraction").
    * Offered to the planner in its user message, enforced by semantic plan
@@ -96,6 +108,8 @@ export class AgenticWorkflow extends Construct {
   }>;
   /** Models offered for per-task assignment, for API-layer reuse (D-18). */
   public readonly modelCatalog: CatalogModel[];
+  /** The dynamic_agent harness ARN, when dynamic agents are enabled. */
+  public readonly dynamicAgentArn?: string;
   public readonly handlers: Record<string, lambda.Function>;
 
   constructor(scope: Construct, id: string, props: AgenticWorkflowProps) {
@@ -138,6 +152,15 @@ export class AgenticWorkflow extends Construct {
         ? props.planner
         : props.planner.harnessArn
       : undefined;
+    if (props.dynamicAgent) {
+      this.dynamicAgentArn =
+        typeof props.dynamicAgent === 'string'
+          ? props.dynamicAgent
+          : props.dynamicAgent.harnessArn;
+    }
+    const dynamicEnv: Record<string, string> = this.dynamicAgentArn
+      ? { DYNAMIC_AGENT_HARNESS_ARN: this.dynamicAgentArn }
+      : {};
     const prepareRunFn = this.createHandler(
       'PrepareRunFn',
       'prepare-run',
@@ -151,6 +174,7 @@ export class AgenticWorkflow extends Construct {
           ? { MODEL_CATALOG: JSON.stringify(this.modelCatalog) }
           : {}),
         ...(plannerArn ? { PLANNER_HARNESS_ARN: plannerArn } : {}),
+        ...dynamicEnv,
       },
       props,
       // Replanning holds the Lambda open for the planner invocation.
@@ -171,7 +195,11 @@ export class AgenticWorkflow extends Construct {
     const prepareTaskFn = this.createHandler(
       'PrepareTaskInputFn',
       'prepare-task-input',
-      { ...baseEnv, WORKER_HARNESS_MAP: JSON.stringify(this.workerArns) },
+      {
+        ...baseEnv,
+        WORKER_HARNESS_MAP: JSON.stringify(this.workerArns),
+        ...dynamicEnv,
+      },
       props,
     );
     const persistFn = this.createHandler(
@@ -464,11 +492,12 @@ export class AgenticWorkflow extends Construct {
     });
 
     // CustomState resources are not auto-granted: allow invoking every
-    // registered worker harness (and its endpoints), nothing else.
-    const workerResourceArns = Object.values(this.workerArns).flatMap((arn) => [
-      arn,
-      `${arn}/*`,
-    ]);
+    // registered worker harness and the dynamic_agent harness (and their
+    // endpoints), nothing else.
+    const workerResourceArns = [
+      ...Object.values(this.workerArns),
+      ...(this.dynamicAgentArn ? [this.dynamicAgentArn] : []),
+    ].flatMap((arn) => [arn, `${arn}/*`]);
     this.stateMachine.addToRolePolicy(
       new iam.PolicyStatement({
         // Both actions: data plane authorizes as InvokeAgentRuntime (D-12).
@@ -513,12 +542,28 @@ export class AgenticWorkflow extends Construct {
         ResultPath: '$.invocation',
       },
     });
-    // Throttle/transient-friendly retries before failure containment kicks in.
+    // Dedicated throttling retrier first, when configured: SF uses the
+    // first retrier whose errors match.
+    if (props.throttleRetry) {
+      state.addRetry({
+        errors: props.throttleRetry.errors,
+        interval: Duration.seconds(15),
+        maxAttempts: props.throttleRetry.maxAttempts ?? 5,
+        backoffRate: 2,
+        maxDelay: Duration.minutes(2),
+        jitterStrategy: sfn.JitterType.FULL,
+      });
+    }
+    // Throttle/transient-friendly retries before failure containment kicks
+    // in. Full jitter spreads parallel tasks (one shared dynamic_agent
+    // harness) so their retries do not land together.
     state.addRetry({
       errors: ['States.TaskFailed', 'States.Timeout'],
       interval: Duration.seconds(10),
       maxAttempts: 2,
       backoffRate: 2,
+      maxDelay: Duration.minutes(2),
+      jitterStrategy: sfn.JitterType.FULL,
     });
     return state;
   }

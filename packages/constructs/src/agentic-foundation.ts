@@ -20,8 +20,12 @@ import * as kms from 'aws-cdk-lib/aws-kms';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as cr from 'aws-cdk-lib/custom-resources';
 import { Construct } from 'constructs';
-import type { CatalogModel, HarnessConfigInput } from '@agentic-platform/plan-schema';
-import { AgenticWorkflow } from './agentic-workflow';
+import {
+  DYNAMIC_AGENT_NAME,
+  type CatalogModel,
+  type HarnessConfigInput,
+} from '@agentic-platform/plan-schema';
+import { AgenticWorkflow, type AgenticWorkflowProps } from './agentic-workflow';
 import { HarnessAgent } from './harness-agent';
 import { MemoryJanitor } from './memory-janitor';
 import { ObservabilityPack } from './observability';
@@ -29,10 +33,13 @@ import { WorkflowScheduler } from './workflow-scheduler';
 
 /**
  * Reserved agent names with platform roles. `planner` drafts plans;
- * `report_chat` serves the API's report chat. Neither is a worker.
+ * `report_chat` serves the API's report chat; `dynamic_agent` (exported
+ * from plan-schema) is the shared harness that runs planner-defined dynamic
+ * agents with per-invocation prompt and model overrides. None is a worker.
  */
 export const PLANNER_AGENT_NAME = 'planner';
 export const REPORT_CHAT_AGENT_NAME = 'report_chat';
+export { DYNAMIC_AGENT_NAME };
 
 export interface AgenticFoundationProps {
   /** Workload name (lowercase, hyphenated): tag value + dashboard prefix. */
@@ -50,6 +57,12 @@ export interface AgenticFoundationProps {
   readonly modelCatalog?: CatalogModel[];
   /** Parallel task fan-out within a wave. Default: 5. */
   readonly maxConcurrency?: number;
+  /**
+   * Dedicated retrier for harness throttling errors, tried before the
+   * generic one. Default: unset (no dedicated retrier). Set once U-1
+   * captures the real error names.
+   */
+  readonly throttleRetry?: AgenticWorkflowProps['throttleRetry'];
   /** Data retention posture. Default: RETAIN (production-safe). */
   readonly removalPolicy?: RemovalPolicy;
   /** invokeHarness service resource override (documented integration seam). */
@@ -79,6 +92,12 @@ export class AgenticFoundation extends Construct {
    * planner it is NOT a worker — the planner never sees it in the catalog.
    */
   public readonly reportChat?: HarnessAgent;
+  /**
+   * The reserved `dynamic_agent` agent, when declared: the shared harness
+   * that runs planner-defined dynamic agents and promoted catalog agents.
+   * Not a worker: the planner never sees it in the catalog.
+   */
+  public readonly dynamicAgent?: HarnessAgent;
   public readonly workflow: AgenticWorkflow;
   public readonly scheduler: WorkflowScheduler;
   public readonly observability: ObservabilityPack;
@@ -192,6 +211,17 @@ export class AgenticFoundation extends Construct {
     if (this.reportChat) {
       delete workers[REPORT_CHAT_AGENT_NAME];
     }
+    // Same convention for the dynamic agent harness: tasks reach it through
+    // plan-defined or promoted dynamic agents, never by its own name.
+    this.dynamicAgent = this.agents[DYNAMIC_AGENT_NAME];
+    if (this.dynamicAgent) {
+      if (this.dynamicAgent.config.memory?.enabled) {
+        throw new Error(
+          'agent "dynamic_agent" must not enable memory: every dynamic agent shares its one actor, so SEMANTIC memory would leak facts between unrelated generated agents',
+        );
+      }
+      delete workers[DYNAMIC_AGENT_NAME];
+    }
 
     this.workflow = new AgenticWorkflow(this, 'Workflow', {
       table: this.table,
@@ -199,6 +229,8 @@ export class AgenticFoundation extends Construct {
       workers,
       removalPolicy,
       ...(planner ? { planner } : {}),
+      ...(this.dynamicAgent ? { dynamicAgent: this.dynamicAgent } : {}),
+      ...(props.throttleRetry ? { throttleRetry: props.throttleRetry } : {}),
       ...(props.modelCatalog ? { modelCatalog: props.modelCatalog } : {}),
       ...(props.maxConcurrency !== undefined
         ? { maxConcurrency: props.maxConcurrency }

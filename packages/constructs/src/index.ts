@@ -21,6 +21,7 @@ export { MemoryJanitor, type MemoryJanitorProps } from './memory-janitor';
 export { ObservabilityPack, type ObservabilityPackProps } from './observability';
 export {
   AgenticFoundation,
+  DYNAMIC_AGENT_NAME,
   PLANNER_AGENT_NAME,
   REPORT_CHAT_AGENT_NAME,
   type AgenticFoundationProps,
