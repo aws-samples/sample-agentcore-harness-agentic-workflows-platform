@@ -15,7 +15,7 @@ roster, memory, cost-attribution, and observability changes.
 |---|---|---|---|
 | 1 | No WAF on CloudFront or the HTTP API; no API throttling limits configured | Security | H |
 | 2 | Prompt-injection surface: fetched web content flows into agent context untreated; no Bedrock Guardrails on output ([SEC-H2](#sec-h2--prompt-injection-has-no-output-side-control)) | Security (GenAI) | H |
-| 3 | Per-task `allowedTools` not runtime-enforced (AgentCore D-24); Cedar scoping is recorded intent only | Security | H (external dependency) |
+| 3 | Per-task `allowedTools` not runtime-enforced (AgentCore D-24); Cedar scoping is recorded intent only. Dynamic agents widen this: one harness with every tool runs planner-written prompts, unreviewed on replan-each-run workflows (D-34, accepted risk R-1), and their `tools` list is advisory | Security | H (external dependency) |
 | 4 | No CI/CD pipeline in-repo; deploys are workstation-run `cdk deploy` | Operational Excellence | H |
 | 5 | No per-run cost ceiling — a runaway plan is bounded only by maxIterations × maxTokens × task count | Cost | M |
 | 6 | Cognito: no MFA, no advanced security mode; admin group is the only RBAC | Security | M |
@@ -55,7 +55,7 @@ SPA security headers) are recorded in the
 **Findings:**
 
 - **H — No WAF, no throttling.** CloudFront (webapp) and the HTTP API have no WAF web ACL and no configured throttle (HTTP API account-default limits only). The API fronts expensive operations (plan drafting = deep-model invocation): add AWS WAF (managed rules + rate-based rule) and route-level throttling, especially `POST /workflows/*/plan-drafts` and `/run`.
-- **H — Per-task tool scoping is not runtime-enforced.** The service-side `allowedTools` filter is disabled (any concrete list exposes zero tools — D-24) and Cedar policies are metadata. A prompt-injected worker can call any tool its harness carries. Mitigations until AWS fixes: keep harness-level tool grants minimal (done), monitor tool-call spans, revisit D-24 each AgentCore release.
+- **H — Per-task tool scoping is not runtime-enforced.** The service-side `allowedTools` filter is disabled (any concrete list exposes zero tools — D-24) and Cedar policies are metadata. A prompt-injected worker can call any tool its harness carries. Mitigations until AWS fixes: keep harness-level tool grants minimal (done), monitor tool-call spans, revisit D-24 each AgentCore release. Dynamic agents (D-34) widen the exposure: the shared `dynamic_agent` harness carries every tool (gateway, browser, code interpreter) and runs planner-written prompts, which replan-each-run workflows create and run without review (accepted risk R-1). Their planner-chosen `tools` list is prompt guidance only, not enforcement.
 - **M — Cognito hardening.** No MFA, no threat protection / advanced security mode, default token validity. Enable MFA (at least for `admin`), plus adaptive auth if moving beyond a demo user base.
 - **M — Secret rotation.** Tool API keys are create-once. Tavily's key is read at deploy time by the gateway credential provider (rotation requires redeploy — document or automate); NewsAPI/EnsembleData keys are call-time reads and rotate cleanly.
 - **L — S3 CORS `allowedOrigins: ['*']`** on the artifacts bucket (GET-only, presigned-auth). Tighten to the CloudFront origin for defense in depth.
