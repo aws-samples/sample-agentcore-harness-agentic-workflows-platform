@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AgentConfigRecordSchema,
+  CatalogAgentRecordSchema,
   OrgSettingsRecordSchema,
   tableKeys,
 } from '../src/records';
@@ -99,5 +100,40 @@ describe('failure policy fields (D-20)', async () => {
         maxAttempts: 4,
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('CatalogAgentRecordSchema', () => {
+  const row = {
+    name: 'pricing_analyst',
+    description: 'Compares retail prices.',
+    basedOn: 'web_research',
+    model: 'profile/haiku',
+    tools: ['tavily_search', 'code_interpreter'],
+    prompt: 'Analyse prices.',
+    status: 'active',
+    version: 2,
+    source: { workflowId: 'wf-1', planVersion: 3, agentName: 'pricing_analyst' },
+    promotedAt: '2026-08-28T00:00:00Z',
+    promotedBy: 'admin-user',
+    updatedAt: '2026-08-29T00:00:00Z',
+    updatedBy: 'admin-user',
+  };
+
+  it('accepts a full catalog row', () => {
+    expect(CatalogAgentRecordSchema.parse(row)).toEqual(row);
+  });
+
+  it('rejects an unknown status', () => {
+    expect(CatalogAgentRecordSchema.safeParse({ ...row, status: 'draft' }).success).toBe(false);
+  });
+
+  it('rejects a row without its source', () => {
+    const { source: _source, ...withoutSource } = row;
+    expect(CatalogAgentRecordSchema.safeParse(withoutSource).success).toBe(false);
+  });
+
+  it('keys catalog agents in the AGENT_CATALOG partition', () => {
+    expect(tableKeys.catalogAgent('x')).toEqual({ pk: 'AGENT_CATALOG', sk: 'AGENT#x' });
   });
 });
