@@ -62,6 +62,12 @@ export interface AgenticWorkflowProps {
    * Shared harness that runs planner-defined dynamic agents and promoted
    * catalog agents with per-invocation prompt and model overrides. When
    * omitted, dynamic agents are disabled. Never part of `workers`.
+   *
+   * A string ARN also needs the `CONFIG/AGENT#dynamic_agent` record in the
+   * workflow table (`defaultInstructions`, `defaultModelId`, optional
+   * `defaultMaxTokens` and `defaultTools`), which `AgenticFoundation` seeds
+   * only for a `HarnessAgent`. Without it every dynamic task fails with
+   * "dynamic_agent runtime config is not seeded".
    */
   readonly dynamicAgent?: HarnessAgent | string;
   /**

@@ -33,6 +33,12 @@ const dynamic: DynamicPlanningContext = {
       kind: 'promoted',
       source: { workflowId: 'wf-2' },
     },
+    {
+      name: 'fact_checker',
+      tools: [],
+      kind: 'promoted',
+      source: { workflowId: 'wf-1' },
+    },
   ],
   maxAgents: 25,
 };
@@ -78,6 +84,9 @@ describe('buildPlannerUserMessage', () => {
       '- report_generator: Writes the brief.\n' +
         '- pricing_analyst (reusable dynamic agent; tools: tavily_search, code_interpreter): Compares competitor pricing.\n' +
         '- tone_editor (reusable dynamic agent; tools: none listed)',
+    );
+    expect(message).toContain(
+      '- fact_checker (reusable dynamic agent; tools: none (works from its inputs))',
     );
     expect(message).toContain('# Dynamic agents');
     expect(message).toContain(

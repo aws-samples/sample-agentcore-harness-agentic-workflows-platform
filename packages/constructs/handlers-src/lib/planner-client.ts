@@ -274,9 +274,11 @@ export function buildPlannerUserMessage(
     }),
     ...(dynamic?.promoted ?? []).map((agent) => {
       const tools =
-        agent.tools && agent.tools.length > 0
-          ? agent.tools.join(', ')
-          : 'none listed';
+        agent.tools === undefined
+          ? 'none listed'
+          : agent.tools.length > 0
+            ? agent.tools.join(', ')
+            : 'none (works from its inputs)';
       return `- ${agent.name} (reusable dynamic agent; tools: ${tools})${agent.description ? `: ${agent.description}` : ''}`;
     }),
   ].join('\n');
