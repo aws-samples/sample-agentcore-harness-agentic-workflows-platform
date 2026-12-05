@@ -328,9 +328,10 @@ export default function WorkflowDetailPage() {
   const drafting =
     !!draftJob && (draftJob.status === 'pending' || draftJob.status === 'running');
   const hasPlan = workflow.latestVersion >= 1;
+  const systemNames = systemWorkerOptions(settings?.agents ?? []).map((option) => option.value);
   const catalogNames = activeCatalogNames(settings?.dynamicAgentCatalog);
   const workerLabel = (worker: string) => {
-    const kind = workerKind(plan, worker, catalogNames);
+    const kind = workerKind(plan, worker, systemNames, catalogNames);
     return kind === 'system' ? worker : `${worker} · ${kind}`;
   };
   const planDynamicAgents = plan?.dynamicAgents ?? [];

@@ -82,9 +82,19 @@ export default function PlanEditor({ initial, onSave, onCancel }: PlanEditorProp
 
   /** System workers: every agent config except the reserved agents. */
   const workerOptions = systemWorkerOptions(agents);
+  const systemNames = workerOptions.map((option) => option.value);
   const catalogNames = activeCatalogNames(catalog);
   const activeCatalog = catalog.filter((row) => row.status === 'active');
   const dynamicAgents = plan.dynamicAgents ?? [];
+  /**
+   * Catalog rows a task can actually reach: an inline definition or a system
+   * worker with the same name wins at run time, so those rows are not offered.
+   */
+  const reachableCatalog = activeCatalog.filter(
+    (row) =>
+      !dynamicAgents.some((agent) => agent.name === row.name) &&
+      !systemNames.includes(row.name),
+  );
   const toOption = (agent: { name: string; description?: string }): WorkerOption => ({
     label: agent.name,
     value: agent.name,
@@ -93,7 +103,7 @@ export default function PlanEditor({ initial, onSave, onCancel }: PlanEditorProp
   /** Task workers: system agents, then catalog and this plan's dynamic agents. */
   const taskWorkerGroups = [
     { label: 'System agents', options: workerOptions },
-    { label: 'Catalog (dynamic)', options: activeCatalog.map(toOption) },
+    { label: 'Catalog (dynamic)', options: reachableCatalog.map(toOption) },
     { label: 'This plan (dynamic)', options: dynamicAgents.map(toOption) },
   ].filter((group) => group.options.length > 0);
   const taskWorkerOptions = taskWorkerGroups.flatMap((group) => group.options);
@@ -306,7 +316,7 @@ export default function PlanEditor({ initial, onSave, onCancel }: PlanEditorProp
         </SpaceBetween>
       )}
       {plan.tasks.map((task, index) => {
-        const kind = workerKind(plan, task.worker, catalogNames);
+        const kind = workerKind(plan, task.worker, systemNames, catalogNames);
         return (
           <ExpandableSection
             key={task.id}
@@ -344,7 +354,7 @@ export default function PlanEditor({ initial, onSave, onCancel }: PlanEditorProp
                         // Dynamic and catalog agents take tools from their
                         // definition; otherwise keep only the new worker's tools.
                         allowedTools:
-                          workerKind(plan, worker, catalogNames) === 'system'
+                          workerKind(plan, worker, systemNames, catalogNames) === 'system'
                             ? task.allowedTools.filter((tool) => valid.includes(tool))
                             : [],
                       });

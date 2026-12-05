@@ -201,6 +201,7 @@ export default function RunDetailPage() {
 
   const generatedAgents = run.replanned ? (run.dynamicAgents ?? []) : [];
   const canPromote = Boolean(settings?.isAdmin && settings.dynamicAgentsEnabled);
+  const systemNames = systemWorkerOptions(settings?.agents ?? []).map((option) => option.value);
   const catalogNames = activeCatalogNames(settings?.dynamicAgentCatalog);
   const tasksUsing = (agentName: string) =>
     Object.entries(run.taskWorkers ?? {})
@@ -209,7 +210,7 @@ export default function RunDetailPage() {
   const workerLabel = (taskId: string) => {
     const worker = run.taskWorkers?.[taskId];
     if (!worker) return '—';
-    const kind = workerKind({ dynamicAgents: run.dynamicAgents }, worker, catalogNames);
+    const kind = workerKind({ dynamicAgents: run.dynamicAgents }, worker, systemNames, catalogNames);
     return kind === 'system' ? worker : `${worker} · ${kind}`;
   };
 

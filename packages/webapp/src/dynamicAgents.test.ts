@@ -65,13 +65,17 @@ describe('activeCatalogNames', () => {
 });
 
 describe('workerKind', () => {
-  it('resolves inline, then catalog, then system', () => {
-    expect(workerKind(plan, 'pricing_analyst', ['pricing_analyst'])).toBe('dynamic');
-    expect(workerKind(plan, 'web_research', [])).toBe('dynamic');
-    expect(workerKind(plan, 'saved_agent', new Set(['saved_agent']))).toBe('catalog');
-    expect(workerKind(plan, 'report_generator', ['saved_agent'])).toBe('system');
-    expect(workerKind(null, 'saved_agent', ['saved_agent'])).toBe('catalog');
-    expect(workerKind({}, 'web_research', [])).toBe('system');
+  it('resolves inline, then system, then catalog', () => {
+    expect(workerKind(plan, 'pricing_analyst', [], ['pricing_analyst'])).toBe('dynamic');
+    expect(workerKind(plan, 'web_research', ['web_research'], [])).toBe('dynamic');
+    expect(workerKind(plan, 'saved_agent', [], new Set(['saved_agent']))).toBe('catalog');
+    expect(workerKind(plan, 'report_generator', ['report_generator'], ['saved_agent'])).toBe(
+      'system',
+    );
+    expect(workerKind(null, 'saved_agent', [], ['saved_agent'])).toBe('catalog');
+    expect(workerKind({}, 'web_research', [], [])).toBe('system');
+    // A system worker that later takes a catalog name runs as the system worker.
+    expect(workerKind({}, 'web_research', ['web_research'], ['web_research'])).toBe('system');
   });
 });
 

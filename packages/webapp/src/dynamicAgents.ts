@@ -67,16 +67,23 @@ export function activeCatalogNames(
 }
 
 /**
- * Same order the interpreter resolves a worker in: an inline plan definition
- * wins, then an active catalog agent, else a system worker.
+ * Same order as resolvePlanAgent / PrepareTaskInput: inline, then system,
+ * then catalog. An inline plan definition wins, then a system worker, then
+ * an active catalog agent; an unknown name is labelled a system worker.
  */
 export function workerKind(
   plan: Pick<PlanDocument, 'dynamicAgents'> | null | undefined,
   worker: string,
+  systemNames: Iterable<string>,
   catalogNames: Iterable<string>,
 ): WorkerKind {
   if (plan?.dynamicAgents?.some((agent) => agent.name === worker)) {
     return 'dynamic';
+  }
+  for (const name of systemNames) {
+    if (name === worker) {
+      return 'system';
+    }
   }
   for (const name of catalogNames) {
     if (name === worker) {
