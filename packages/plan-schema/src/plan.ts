@@ -362,7 +362,7 @@ export function validatePlanAgainstCatalog(
       if (promoted.has(task.worker)) {
         if (task.allowedTools.length > 0) {
           issues.push(
-            `tasks.${task.id}.allowedTools: "${task.worker}" is a catalog dynamic agent — leave allowedTools empty and list the agent's tools in its "tools" instead`,
+            `tasks.${task.id}.allowedTools: "${task.worker}" is a catalog dynamic agent with its own tools — leave allowedTools empty`,
           );
         }
         continue;

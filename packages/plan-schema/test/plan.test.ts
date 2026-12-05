@@ -696,7 +696,7 @@ describe('dynamic agents', () => {
           tasks: [{ ...promotedPlan.tasks[0]!, allowedTools: ['tavily_search'] }],
         };
         expect(validatePlanAgainstCatalog(plan, systemCatalog, models, policy({ promoted }))).toEqual([
-          'tasks.t1.allowedTools: "catalog_pricer" is a catalog dynamic agent — leave allowedTools empty and list the agent\'s tools in its "tools" instead',
+          'tasks.t1.allowedTools: "catalog_pricer" is a catalog dynamic agent with its own tools — leave allowedTools empty',
         ]);
       });
 

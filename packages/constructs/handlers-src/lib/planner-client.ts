@@ -331,7 +331,7 @@ function dynamicAgentsSection(dynamic: DynamicPlanningContext): string {
       `Rules:`,
       `- At most ${dynamic.maxAgents} dynamic agents per plan, and every one must be used by at least one task.`,
       `- "name" is snake_case: starts with a letter, then only a-z, 0-9 and _, at most 40 characters. It must not equal a listed worker or planner, report_chat or dynamic_agent.`,
-      `- A task that uses a dynamic agent sets "worker" to the agent's name and omits "allowedTools".`,
+      `- A task that uses a dynamic agent (one defined in this plan or a reusable one listed above) sets "worker" to the agent's name and omits "allowedTools". A reusable agent already has its own tools.`,
       `- ${toolsRule}`,
       `- "prompt" is a complete brief for the agent: its role, scope, output format and tool budget. Phrase recency relative to "today"; never write absolute dates.`,
       `- "model" is an id from "# Available models" chosen by the role's complexity; omit it to use the default model.`,
