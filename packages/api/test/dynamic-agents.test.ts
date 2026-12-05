@@ -7,6 +7,7 @@
  * (keeping the real dynamicAgentPolicy).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { tableKeys } from '@agentic-platform/plan-schema';
 import type { HttpEvent } from '../handlers-src/lib/http';
 const mocks = vi.hoisted(() => ({
   ddbSend: vi.fn(),
@@ -15,10 +16,20 @@ const mocks = vi.hoisted(() => ({
   loadEffectiveModelCatalog: vi.fn(),
   loadDynamicPlanningContext: vi.fn(),
   loadAgentConfig: vi.fn(),
+  sfnSend: vi.fn(),
 }));
 vi.mock('../handlers-src/lib/common', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../handlers-src/lib/common')>();
   return { ...actual, ddb: { send: mocks.ddbSend } };
+});
+vi.mock('@aws-sdk/client-sfn', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-sfn')>();
+  return {
+    ...actual,
+    SFNClient: class {
+      send = mocks.sfnSend;
+    },
+  };
 });
 vi.mock('../handlers-src/lib/model-catalog-check', () => ({
   checkModelIds: mocks.checkModelIds,
@@ -500,5 +511,37 @@ describe('PUT /workflows/{id}/plan with dynamic agents', () => {
     );
     expect(response.statusCode).toBe(422);
     expect(JSON.parse(response.body).issues.join('\n')).toMatch(/not enabled/);
+  });
+});
+describe('POST /workflows/{id}/run with dynamic agents', () => {
+  beforeEach(() => {
+    process.env.STATE_MACHINE_ARN = 'arn:aws:states:ap-southeast-2:1:stateMachine:wf';
+    mocks.sfnSend.mockResolvedValue({ executionArn: 'arn:exec' });
+    // eu_analyst was promoted from wf-1 after wf-2 saved a plan defining it.
+    mocks.loadDynamicPlanningContext.mockResolvedValue({
+      tools: DYNAMIC_TOOLS,
+      promoted: [
+        { name: 'eu_analyst', kind: 'promoted', source: { workflowId: WORKFLOW_ID } },
+      ],
+      maxAgents: 25,
+    });
+    routeDdb({
+      get: (key) => {
+        if (key.pk === 'WF#wf-2' && key.sk === 'META') {
+          return { Item: { workflowId: 'wf-2', latestVersion: 1, createdBy: 'admin-user' } };
+        }
+        const version = tableKeys.planVersion('wf-2', 1);
+        if (key.pk === version.pk && key.sk === version.sk) {
+          return { Item: { plan: sourcePlan } };
+        }
+        return { Item: undefined };
+      },
+    });
+  });
+  it('runs a saved plan whose agent name was promoted later (no clash re-check)', async () => {
+    const response = await handler(event('POST', '/workflows/wf-2/run', undefined));
+    expect(response.statusCode).toBe(202);
+    expect(JSON.parse(response.body)).toEqual({ executionArn: 'arn:exec' });
+    expect(mocks.sfnSend).toHaveBeenCalledTimes(1);
   });
 });
