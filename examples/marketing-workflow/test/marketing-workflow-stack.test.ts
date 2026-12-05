@@ -224,6 +224,9 @@ describe('MarketingWorkflowStack', () => {
     const template = synth();
     template.hasResourceProperties('AWS::BedrockAgentCore::Harness', {
       HarnessName: 'dynamic_agent',
+      SystemPrompt: [
+        { Text: Match.stringLikeRegexp('If a "Tools for this role" section follows') },
+      ],
       Tools: Match.arrayWith([
         Match.objectLike({ Type: 'agentcore_gateway' }),
         Match.objectLike({ Type: 'agentcore_browser' }),
