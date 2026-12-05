@@ -6,7 +6,7 @@ import { MarketingWorkflowStack } from '../lib/marketing-workflow-stack';
 
 const MODEL_ID = 'apac.anthropic.claude-sonnet-test';
 
-function synthStack(): { stack: MarketingWorkflowStack; template: Template } {
+function buildDefaultStack(): { stack: MarketingWorkflowStack; template: Template } {
   const app = new App();
   const stack = new MarketingWorkflowStack(app, 'MarketingWorkflowTest', {
     defaultModelId: MODEL_ID,
@@ -15,6 +15,13 @@ function synthStack(): { stack: MarketingWorkflowStack; template: Template } {
     env: { account: '123456789012', region: 'ap-southeast-2' },
   });
   return { stack, template: Template.fromStack(stack) };
+}
+// Synthesis is CPU-bound and the tests only read the template and the
+// construct tree, so every test on the default stack shares one synth.
+let defaultSynth: { stack: MarketingWorkflowStack; template: Template } | undefined;
+function synthStack(): { stack: MarketingWorkflowStack; template: Template } {
+  defaultSynth ??= buildDefaultStack();
+  return defaultSynth;
 }
 function synth(): Template {
   return synthStack().template;
