@@ -7,8 +7,10 @@
  *   APP_URL, API_URL            WebAppUrl and ApiUrl stack outputs
  *   ADMIN_USER, ADMIN_PASSWORD  a user in the Cognito 'admin' group
  *   MEMBER_USER, MEMBER_PASSWORD a user in no group
- *   PHASE      all (default) | plan | review | member
- *   WORKFLOW_ID, RUN_ID         required by review/member when PHASE != all
+ *   PHASE      all (default) | plan | review | member | replan
+ *   WORKFLOW_ID, RUN_ID         required by review/member when PHASE != all;
+ *                               replan needs WORKFLOW_ID only
+ *   EDIT_AGENT optional dynamic agent the replan phase edits (default: first)
  *   GOAL       optional goal override for the replan-each-run workflow
  *   SHOTS      screenshot folder (default /tmp/dynamic-agent-shots)
  *
@@ -26,6 +28,13 @@
  *   member — member: sign in; run detail shows the generated agents with no
  *            Promote control; workflow detail and Settings show no admin
  *            controls; a direct PUT to the catalog route returns 403.
+ *   replan — admin, existing replan-each-run workflow (D-36): edit a saved
+ *            dynamic agent's prompt, save, Run now, and check the run started
+ *            from that saved version and kept the edit verbatim (R-1), the
+ *            run-time plan label (R-2), planner attempts (R-3), the
+ *            "Choose tools" placeholder in PlanEditor and the promote modal
+ *            (cancelled, R-4), and the tables fitting with the drawer open
+ *            (R-5). Not part of PHASE=all.
  *
  * Every phase fails on browser console errors. The workflow is left in place
  * (named "dyn-ui replan …"); no schedule is created.
@@ -348,6 +357,125 @@ async function checkRunDetail(page, body, { admin }) {
   return generated;
 }
 
+/**
+ * R-1..R-5 (D-36) on an existing replan-each-run workflow: edit a saved
+ * dynamic agent's prompt in the UI, save, Run now, and confirm the run's
+ * replanned plan kept the edit, the run detail labels, the "Choose tools"
+ * placeholder, and that the tables fit with the drawer open. Promotes nothing.
+ */
+async function phaseReplan(browser) {
+  console.log('PHASE replan (admin, existing workflow)');
+  const session = await openSession(browser, 'admin replan');
+  const { page } = session;
+  const wfJson = captureJson(page, (path) => path === `/workflows/${ids.workflowId}`);
+  try {
+    await signIn(page, env('ADMIN_USER'), env('ADMIN_PASSWORD'), 'admin');
+    await page.goto(`${APP_URL}/workflows/${ids.workflowId}`, { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: 'Edit plan' }).waitFor({ timeout: 20_000 });
+    const saved = wfJson.value;
+    const savedAgents = saved?.plan?.dynamicAgents ?? [];
+    check('workflow is replan-each-run', saved?.workflow?.planMode === 'replan-each-run');
+    check('saved plan has dynamic agents', savedAgents.length > 0, savedAgents.map((a) => a.name).join(', '));
+    check(
+      'R-1: workflow page says the saved plan is each run\'s starting point',
+      ((await page.locator('body').textContent()) ?? '').includes(
+        'Each run replans starting from the latest saved plan',
+      ),
+    );
+    await shot(page, 'workflow-before-edit');
+
+    const target = savedAgents.find((a) => a.name === process.env.EDIT_AGENT) ?? savedAgents[0];
+    const marker = `R1-EDIT ${new Date().toISOString().slice(0, 16)}: open with a one-sentence summary.`;
+    const editedPrompt = `${target.prompt}\n${marker}`;
+    ids.editedAgent = target.name;
+    await page.getByRole('button', { name: 'Edit plan' }).click();
+    const { header, region } = await expandSection(page, target.name);
+    const regionText = (await region.textContent()) ?? '';
+    check('R-4: PlanEditor Tools placeholder is "Choose tools"', regionText.includes('Choose tools'));
+    check(
+      'R-4: PlanEditor Tools description says what the list means',
+      regionText.includes('Guidance for the agent; the harness can reach every tool.'),
+    );
+    await region.locator('textarea').first().fill(editedPrompt);
+    await shot(page, 'planeditor-r1-edit');
+    await collapse(header);
+    await page.getByRole('button', { name: 'Save plan' }).click();
+    const toast = page.getByText(/Plan saved as v\d+/).first();
+    await toast.waitFor({ timeout: 20_000 });
+    const savedVersion = Number(((await toast.textContent()) ?? '').match(/v(\d+)/)?.[1]);
+    ids.savedVersion = savedVersion;
+    check('save edited plan', savedVersion > Number(saved?.workflow?.latestVersion ?? 0), `v${savedVersion}`);
+    await shot(page, 'plan-saved-r1');
+
+    const runHrefs = async () =>
+      page.locator('a[href^="/runs/"]').evaluateAll((links) => links.map((a) => a.getAttribute('href')));
+    const before = new Set(await runHrefs());
+    await page.getByRole('button', { name: 'Run now' }).click();
+    await page.getByText('Run started', { exact: false }).waitFor({ timeout: 15_000 });
+    let href;
+    for (let waited = 0; !href && waited < 90_000; waited += 3_000) {
+      await page.waitForTimeout(3_000);
+      href = (await runHrefs()).find((candidate) => !before.has(candidate));
+    }
+    if (!href) throw new Error('The new run did not appear in the runs list.');
+    ids.runId = href.split('/').pop();
+    console.log(`RUN_ID=${ids.runId}`);
+    const runJson = captureJson(page, (path) => path === `/runs/${ids.runId}`);
+    await page.goto(`${APP_URL}${href}`, { waitUntil: 'networkidle' });
+    await shot(page, 'run-started-r1');
+    console.log(`   waiting up to ${RUN_TIMEOUT_MS / 60_000} min for the run…`);
+    await page
+      .getByText(/All tasks finished|Finished with partial results|Run failed/)
+      .first()
+      .waitFor({ timeout: RUN_TIMEOUT_MS });
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.getByRole('heading', { name: /Generated this run/ }).waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(2_000);
+
+    const run = runJson.value?.run;
+    const runAgent = (run?.dynamicAgents ?? []).find((a) => a.name === target.name);
+    const change = (run?.dynamicAgentChanges ?? []).find((c) => c.name === target.name);
+    check('R-1: run started from the edited saved plan', run?.startingPlanVersion === savedVersion, `v${run?.startingPlanVersion}`);
+    check(
+      'R-1: replanned plan kept the edited agent',
+      runAgent !== undefined,
+      (run?.dynamicAgents ?? []).map((a) => a.name).join(', '),
+    );
+    check(
+      'R-1: replanned prompt carries the UI edit',
+      runAgent?.prompt === editedPrompt,
+      runAgent?.prompt?.includes(marker) ? 'marker present' : 'marker missing',
+    );
+    check(
+      'R-1: replan reports the edited agent as kept',
+      change === undefined,
+      change ? `${change.change} ${(change.fields ?? []).join(', ')}` : 'not in dynamicAgentChanges',
+    );
+    check('R-3: planner attempts recorded', typeof run?.plannerAttempts === 'number', String(run?.plannerAttempts));
+    await checkRunDetail(page, runJson.value, { admin: true });
+    await shot(page, 'run-detail-r1-r5');
+
+    // R-4 in PromoteDynamicAgentModal; cancel, so nothing is promoted.
+    await page
+      .locator('tr')
+      .filter({ hasText: target.name })
+      .getByRole('button', { name: 'Promote' })
+      .first()
+      .click();
+    const modal = page.getByRole('dialog');
+    await modal.getByText('Promote to the dynamic agent catalog').waitFor({ timeout: 10_000 });
+    check('R-4: promote modal Tools placeholder is "Choose tools"', ((await modal.textContent()) ?? '').includes('Choose tools'));
+    await shot(page, 'promote-modal-r4');
+    await modal.getByRole('button', { name: 'Cancel' }).click();
+  } catch (error) {
+    await shot(page, 'FAILURE');
+    check('replan phase completed', false, error.message.split('\n')[0]);
+  } finally {
+    reportConsole(session);
+    await session.context.close();
+  }
+}
+
 async function phaseReview(browser) {
   console.log('PHASE review (admin)');
   const session = await openSession(browser, 'admin review');
@@ -470,7 +598,11 @@ async function phaseMember(browser) {
 const browser = await chromium.launch();
 try {
   if (PHASE === 'all' || PHASE === 'plan') await phasePlan(browser);
-  if (PHASE !== 'plan' && (!ids.workflowId || !ids.runId)) {
+  if (PHASE === 'replan') {
+    if (!ids.workflowId) throw new Error('Set WORKFLOW_ID for PHASE=replan.');
+    await phaseReplan(browser);
+  }
+  if (!['plan', 'replan'].includes(PHASE) && (!ids.workflowId || !ids.runId)) {
     throw new Error('Set WORKFLOW_ID and RUN_ID (or run PHASE=all).');
   }
   if (PHASE === 'all' || PHASE === 'review') await phaseReview(browser);
