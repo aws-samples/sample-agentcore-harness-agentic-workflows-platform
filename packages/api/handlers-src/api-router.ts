@@ -1087,7 +1087,8 @@ async function runNow(
   // against (live incident: a pre-validation plan carrying modelOverride
   // "o3" failed every run at ConverseStream depth). Re-validate at the run
   // action so the user gets an actionable 422 instead of a deep run failure.
-  // Static plans only — replan-each-run drafts a fresh validated plan.
+  // Static plans only — replan-each-run starts from the saved plan but the
+  // planner fixes stale references and the result is validated (D-36).
   if (meta.Item.planMode !== 'replan-each-run') {
     const versionItem = await ddb.send(
       new GetCommand({

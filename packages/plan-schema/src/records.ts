@@ -4,7 +4,7 @@
  * Shared by the interpreter handlers, the API, and the web app.
  */
 import { z } from 'zod';
-import { DynamicAgentSchema } from './plan';
+import { DYNAMIC_AGENT_FIELDS, DynamicAgentSchema } from './plan';
 
 export const RUN_STATUSES = ['running', 'succeeded', 'partial', 'failed'] as const;
 export const TASK_STATUSES = [
@@ -100,6 +100,13 @@ export const ReportVersionSchema = z.object({
 });
 export type ReportVersion = z.infer<typeof ReportVersionSchema>;
 
+/** Record form of DynamicAgentChange (plan.ts diffDynamicAgents, D-36). */
+export const DynamicAgentChangeSchema = z.object({
+  name: z.string().min(1),
+  change: z.enum(['changed', 'dropped', 'added']),
+  fields: z.array(z.enum(DYNAMIC_AGENT_FIELDS)).optional(),
+});
+
 export const RunRecordSchema = z.object({
   runId: z.string().min(1),
   workflowId: z.string().min(1),
@@ -111,6 +118,25 @@ export const RunRecordSchema = z.object({
   maxAttempts: z.number().int().min(1).optional(),
   /** Completed execution passes (retry-run bumps it per retry). */
   attempts: z.number().int().min(1).optional(),
+  /**
+   * The planner wrote this run's plan at run time (replan-each-run). Then
+   * `planVersion` is the workflow's latest saved version when the run
+   * started, not the plan the run executed (that is the run's own `plan`).
+   */
+  replanned: z.boolean().optional(),
+  /**
+   * Saved plan version the run-time replan started from (D-36). Absent on
+   * static runs, on runs recorded before D-36, and when no usable saved plan
+   * existed (the replan then started from the goal alone).
+   */
+  startingPlanVersion: z.number().int().min(1).optional(),
+  /** Planner attempts the run-time replan took, corrective retries included. */
+  plannerAttempts: z.number().int().min(1).optional(),
+  /**
+   * Saved dynamic agents the replan changed or dropped, and agents it added
+   * (D-36). Present only with `startingPlanVersion`; empty = none.
+   */
+  dynamicAgentChanges: z.array(DynamicAgentChangeSchema).optional(),
   tokens: TokenUsageSchema.optional(),
   /** Latest report version's key (the original until a user edit is saved). */
   reportArtifactKey: z.string().optional(),

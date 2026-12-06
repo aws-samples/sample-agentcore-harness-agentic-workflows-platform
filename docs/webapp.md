@@ -42,8 +42,10 @@ that in the next step.
 **Plan mode** decides what happens on each run:
 
 - **Static** (recommended): every run executes the plan you reviewed and saved.
-- **Replan each run**: the planner drafts a fresh plan every time, so runs can
-  differ from one another.
+- **Replan each run**: the planner replans at every run, starting from the
+  latest plan you saved. It keeps what still fits and changes only what it
+  must, so your saved edits steer each run; run detail shows the saved version
+  it started from and any dynamic agents it changed, dropped or added (D-36).
 
 ![Create workflow](images/webapp/03-create-workflow.png)
 

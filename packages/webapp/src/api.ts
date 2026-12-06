@@ -5,6 +5,7 @@
 import type {
   CatalogAgentRecord,
   DynamicAgent,
+  DynamicAgentChange,
   PlanDocument,
   PlanDraftProgress,
 } from '@agentic-platform/plan-schema';
@@ -13,7 +14,7 @@ import { loadConfig } from './config';
 import type { CatalogAgentBody } from './dynamicAgents';
 import { readSseEvents } from './sse';
 
-export type { DynamicAgent };
+export type { DynamicAgent, DynamicAgentChange };
 /** A promoted dynamic agent as GET /settings returns it (D-34). */
 export type CatalogAgent = CatalogAgentRecord;
 
@@ -95,11 +96,22 @@ export interface RunSummary {
   trigger: 'schedule' | 'manual';
   startedAt: string;
   finishedAt?: string;
+  /**
+   * The planner wrote this run's plan at run time; `planVersion` is then the
+   * workflow's latest saved version when the run started. Absent on runs
+   * listed before the runs list carried it.
+   */
+  replanned?: boolean;
+  /** Saved plan version the run-time replan started from (D-36). */
+  startingPlanVersion?: number;
 }
 
 export interface RunDetail extends RunSummary {
   goal?: string;
-  replanned?: boolean;
+  /** Planner attempts of the run-time replan (absent on older runs). */
+  plannerAttempts?: number;
+  /** Saved dynamic agents the replan changed or dropped, and ones it added. */
+  dynamicAgentChanges?: DynamicAgentChange[];
   tokensInputTotal?: number;
   tokensOutputTotal?: number;
   /** Latest report version's key. */

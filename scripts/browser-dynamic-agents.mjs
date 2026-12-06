@@ -284,7 +284,7 @@ async function phasePlan(browser) {
   }
 }
 
-/** Run detail: replanned flag, generated agents table, worker labels, Promote. */
+/** Run detail: replanned flag, plan label, planner attempts, generated agents table, worker labels, Promote. */
 async function checkRunDetail(page, body, { admin }) {
   const run = body?.run;
   check('run succeeded', run?.status === 'succeeded', run?.status);
@@ -292,10 +292,21 @@ async function checkRunDetail(page, body, { admin }) {
   const generated = run?.dynamicAgents ?? [];
   check('run detail: generated agents present', generated.length > 0, generated.map((a) => a.name).join(', '));
   check(
-    'run detail: "Generated this run (not reviewed)" section',
-    (await page.getByRole('heading', { name: /Generated this run \(not reviewed\)/ }).count()) > 0,
+    'run detail: "Generated this run" section',
+    (await page.getByRole('heading', { name: /Generated this run/ }).count()) > 0,
   );
   const pageText = (await page.locator('body').textContent()) ?? '';
+  // R-2 / R-3 (D-36): the plan label names the run-time replan, and the
+  // planner attempts are shown when the run recorded them.
+  const planLabel = run?.startingPlanVersion
+    ? `Generated at run time from saved v${run.startingPlanVersion}`
+    : 'Generated at run time';
+  check('run detail: plan labelled as generated at run time', pageText.includes(planLabel), planLabel);
+  check(
+    'run detail: planner attempts shown',
+    run?.plannerAttempts === undefined || /Planner attempts\s*\d/.test(pageText),
+    String(run?.plannerAttempts ?? 'not recorded'),
+  );
   for (const agent of generated) {
     const tools = agent.tools === undefined ? 'no tool guidance' : agent.tools.join(', ') || 'no tools';
     check(
@@ -317,6 +328,22 @@ async function checkRunDetail(page, body, { admin }) {
     admin ? 'run detail: admin sees Promote' : 'run detail: member sees no Promote',
     admin ? promoteCount === generated.length : promoteCount === 0,
     `${promoteCount} Promote control(s)`,
+  );
+  // R-5: at 1440 px with the report assistant drawer open, the Tasks and
+  // Generated tables fit without a sideways scroll.
+  const drawerOpen = (await page.getByRole('heading', { name: 'Ask the report' }).count()) > 0;
+  const overflowing = await page.evaluate(() =>
+    [...document.querySelectorAll('table')]
+      // The Tasks and Generated tables only, not tables inside the report.
+      .filter((table) => /Duration|Used by tasks/.test(table.querySelector('thead')?.textContent ?? ''))
+      .map((table) => table.parentElement)
+      .filter((wrapper) => wrapper && wrapper.scrollWidth > wrapper.clientWidth + 1)
+      .map((wrapper) => `${wrapper.scrollWidth}>${wrapper.clientWidth}`),
+  );
+  check(
+    'run detail: tables fit at 1440 px with the assistant drawer open',
+    drawerOpen && overflowing.length === 0,
+    drawerOpen ? overflowing.join(', ') || 'no sideways scroll' : 'drawer closed',
   );
   return generated;
 }

@@ -26,6 +26,8 @@ import {
   isAgentUsed,
   systemWorkerOptions,
   toolGuidanceLabel,
+  toolsFieldDescription,
+  TOOLS_PLACEHOLDER,
   workerKind,
   type WorkerOption,
 } from '../dynamicAgents';
@@ -276,7 +278,7 @@ export default function PlanEditor({ initial, onSave, onCancel }: PlanEditorProp
                   )}
                   <FormField
                     label="Tools"
-                    description="Guidance for the agent; the harness can reach every tool."
+                    description={toolsFieldDescription(agent.tools)}
                     stretch
                   >
                     <Multiselect
@@ -292,11 +294,7 @@ export default function PlanEditor({ initial, onSave, onCancel }: PlanEditorProp
                         })
                       }
                       options={dynamicToolOptions(dynamicTools, agent.tools)}
-                      placeholder={
-                        agent.tools === undefined
-                          ? 'No tool guidance — the agent picks its tools'
-                          : 'No tools — the agent works from its inputs'
-                      }
+                      placeholder={TOOLS_PLACEHOLDER}
                     />
                   </FormField>
                   <Box>

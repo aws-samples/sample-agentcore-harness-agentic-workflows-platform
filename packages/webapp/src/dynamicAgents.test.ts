@@ -8,6 +8,8 @@ import {
   promotionDraft,
   systemWorkerOptions,
   toolGuidanceLabel,
+  toolsFieldDescription,
+  TOOLS_PLACEHOLDER,
   workerKind,
 } from './dynamicAgents';
 
@@ -144,5 +146,21 @@ describe('promotionDraft', () => {
 
   it('omits tools when the definition gives no tool guidance', () => {
     expect(catalogAgentBody({ prompt: 'Write.' })).toEqual({ prompt: 'Write.' });
+  });
+});
+
+describe('tools field text', () => {
+  it('uses a neutral placeholder that never describes the selection', () => {
+    expect(TOOLS_PLACEHOLDER).toBe('Choose tools');
+  });
+
+  it('puts what the current list means in the description', () => {
+    expect(toolsFieldDescription(['tavily_search'])).toBe(
+      'Guidance for the agent; the harness can reach every tool. Leave it empty for an agent that works from its inputs only.',
+    );
+    expect(toolsFieldDescription([])).toContain('None chosen: the agent works from its inputs only.');
+    expect(toolsFieldDescription(undefined)).toContain(
+      'None chosen yet: the agent gets no tool guidance and picks its own tools.',
+    );
   });
 });

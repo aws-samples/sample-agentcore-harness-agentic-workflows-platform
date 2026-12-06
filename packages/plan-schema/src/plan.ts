@@ -197,6 +197,72 @@ export function buildCorrectiveFeedback(issues: readonly string[]): string {
   ].join('\n');
 }
 
+/** Definition fields compared when a replan starts from a saved plan (D-36). */
+export const DYNAMIC_AGENT_FIELDS = [
+  'description',
+  'basedOn',
+  'model',
+  'tools',
+  'prompt',
+] as const;
+
+export type DynamicAgentField = (typeof DYNAMIC_AGENT_FIELDS)[number];
+
+/**
+ * How a run-time replan treated one dynamic agent of the saved plan it
+ * started from (D-36). Kept agents are not listed: an empty list means the
+ * replan kept every saved dynamic agent as saved and added none.
+ */
+export interface DynamicAgentChange {
+  name: string;
+  change: 'changed' | 'dropped' | 'added';
+  /** Fields that differ from the saved definition (`changed` only). */
+  fields?: DynamicAgentField[];
+}
+
+function sameTools(a: string[] | undefined, b: string[] | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  const left = [...a].sort();
+  const right = [...b].sort();
+  return left.length === right.length && left.every((tool, i) => tool === right[i]);
+}
+
+/**
+ * Compare the dynamic agents of a saved plan with those of the plan a
+ * replan produced from it. Agents are matched by name; tool lists compare as
+ * sets (`undefined` and `[]` differ: no guidance vs no tools). Order: saved
+ * agents in saved order, then added agents in generated order.
+ */
+export function diffDynamicAgents(
+  saved: Pick<PlanDocument, 'dynamicAgents'>,
+  generated: Pick<PlanDocument, 'dynamicAgents'>,
+): DynamicAgentChange[] {
+  const savedAgents = saved.dynamicAgents ?? [];
+  const generatedAgents = generated.dynamicAgents ?? [];
+  const byName = new Map(generatedAgents.map((agent) => [agent.name, agent]));
+  const savedNames = new Set(savedAgents.map((agent) => agent.name));
+  const changes: DynamicAgentChange[] = [];
+  for (const agent of savedAgents) {
+    const next = byName.get(agent.name);
+    if (!next) {
+      changes.push({ name: agent.name, change: 'dropped' });
+      continue;
+    }
+    const fields = DYNAMIC_AGENT_FIELDS.filter((field) =>
+      field === 'tools' ? !sameTools(agent.tools, next.tools) : agent[field] !== next[field],
+    );
+    if (fields.length > 0) {
+      changes.push({ name: agent.name, change: 'changed', fields });
+    }
+  }
+  for (const agent of generatedAgents) {
+    if (!savedNames.has(agent.name)) {
+      changes.push({ name: agent.name, change: 'added' });
+    }
+  }
+  return changes;
+}
+
 /** Worker catalog entry for semantic plan validation. */
 export interface CatalogWorker {
   name: string;

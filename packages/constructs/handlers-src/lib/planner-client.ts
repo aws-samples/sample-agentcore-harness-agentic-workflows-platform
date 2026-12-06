@@ -80,6 +80,18 @@ export interface GeneratePlanArgs {
   dynamic?: DynamicPlanningContext;
   /** Workflow being planned: its own promoted agents are exempt from name clashes. */
   workflowId?: string;
+  /**
+   * The workflow's latest saved plan, for a run-time replan (D-36). The
+   * planner starts from it and changes only what it must, so the owner's
+   * edits steer every run. Omit to plan from the goal alone.
+   */
+  startingPlan?: StartingPlan;
+}
+
+/** A saved plan version that a replan starts from (D-36). */
+export interface StartingPlan {
+  version: number;
+  plan: PlanDocument;
 }
 
 export interface GeneratePlanResult {
@@ -209,6 +221,7 @@ export async function generatePlan(
     args.workerCatalog,
     args.modelCatalog,
     args.dynamic,
+    args.startingPlan,
   );
   let lastIssues: string[] = [];
 
@@ -263,6 +276,7 @@ export function buildPlannerUserMessage(
   workerCatalog: WorkerCatalogEntry[],
   modelCatalog?: ModelCatalogEntry[],
   dynamic?: DynamicPlanningContext,
+  startingPlan?: StartingPlan,
 ): string {
   const catalog = [
     ...workerCatalog.map((worker) => {
@@ -306,6 +320,9 @@ export function buildPlannerUserMessage(
     catalog,
     ...modelSection,
     ...(dynamic ? [`# Dynamic agents`, dynamicAgentsSection(dynamic)] : []),
+    ...(startingPlan
+      ? [`# Saved plan (your starting point)`, startingPlanSection(startingPlan)]
+      : []),
     `Produce the plan now. Return ONLY the JSON plan document — no prose, no code fences.`,
   ].join('\n\n');
 }
@@ -338,6 +355,25 @@ function dynamicAgentsSection(dynamic: DynamicPlanningContext): string {
       `- The report worker must be a listed worker, never a dynamic agent.`,
       `- Independent tasks on dynamic agents run in parallel, like any other tasks.`,
     ].join('\n'),
+  ].join('\n\n');
+}
+
+/**
+ * The saved plan a run-time replan starts from (D-36). Strongly anchored:
+ * the owner saved this plan, so it is the default and the planner needs a
+ * reason (an invalid reference or a changed goal) for each change. The
+ * corrective-retry validation still applies to the result.
+ */
+function startingPlanSection(startingPlan: StartingPlan): string {
+  return [
+    `The workflow owner reviewed and saved this plan as version ${startingPlan.version}. Start from it: keep every task, dependency, worker choice, model choice, prompt and dynamic agent that still fits, and change only what you must.`,
+    [
+      `Change something only when:`,
+      `- it is no longer valid against the lists above (a worker, tool, model or reusable dynamic agent that is gone), or`,
+      `- the research goal above asks for something this plan does not cover, or no longer asks for something it does.`,
+    ].join('\n'),
+    `Keep the "id" of every task you keep. Keep every dynamic agent you keep with its name and definition exactly as saved; do not rename, reword or re-tool it, and do not swap it for a listed worker or a reusable dynamic agent while it still fits.`,
+    JSON.stringify(startingPlan.plan, null, 2),
   ].join('\n\n');
 }
 

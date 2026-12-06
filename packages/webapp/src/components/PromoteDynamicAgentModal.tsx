@@ -28,6 +28,8 @@ import {
   catalogAgentBody,
   dynamicToolOptions,
   promotionDraft,
+  toolsFieldDescription,
+  TOOLS_PLACEHOLDER,
   type CatalogAgentSource,
   type WorkerOption,
 } from '../dynamicAgents';
@@ -198,7 +200,7 @@ export default function PromoteDynamicAgentModal({
         </FormField>
         <FormField
           label="Tools"
-          description="Guidance for the agent; the harness can reach every tool."
+          description={toolsFieldDescription(selectedTools)}
           stretch
         >
           <Multiselect
@@ -211,11 +213,7 @@ export default function PromoteDynamicAgentModal({
                   .filter((value): value is string => Boolean(value)),
               )
             }
-            placeholder={
-              selectedTools === undefined
-                ? 'No tool guidance — the agent picks its tools'
-                : 'No tools — the agent works from its inputs'
-            }
+            placeholder={TOOLS_PLACEHOLDER}
           />
         </FormField>
         <FormField label="Prompt" stretch>

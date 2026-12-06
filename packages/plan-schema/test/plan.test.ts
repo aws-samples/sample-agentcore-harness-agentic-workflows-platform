@@ -3,6 +3,7 @@ import {
   buildCorrectiveFeedback,
   composeDynamicSystemPrompt,
   containsAbsoluteDateReference,
+  diffDynamicAgents,
   parsePlanDocument,
   resolvePlanAgent,
   validateDynamicAgentDefinition,
@@ -870,5 +871,47 @@ describe('dynamic agents', () => {
         'ENVELOPE\n\n## Your role: writer\n\n## Tools for this role\nThis role uses no tools: work from the task inputs and your own knowledge.\n\n## Instructions\nPROMPT',
       );
     });
+  });
+});
+
+describe('diffDynamicAgents (D-36)', () => {
+  const agent = (name: string, extra: Record<string, unknown> = {}) => ({
+    name,
+    description: `${name} role`,
+    tools: ['tavily_search', 'browser'],
+    prompt: `Act as ${name}.`,
+    ...extra,
+  });
+  it('returns no changes when the replan keeps every saved agent as saved', () => {
+    const saved = { dynamicAgents: [agent('eu_analyst'), agent('scout')] };
+    // Tool order is not a change.
+    const generated = {
+      dynamicAgents: [agent('scout'), agent('eu_analyst', { tools: ['browser', 'tavily_search'] })],
+    };
+    expect(diffDynamicAgents(saved, generated)).toEqual([]);
+  });
+  it('reports changed fields, dropped agents, then added agents', () => {
+    const saved = {
+      dynamicAgents: [agent('eu_analyst'), agent('scout'), agent('writer', { tools: undefined })],
+    };
+    const generated = {
+      dynamicAgents: [
+        agent('fresh_agent'),
+        agent('eu_analyst', { prompt: 'Act differently.', model: 'opus' }),
+        agent('writer', { tools: [] }),
+      ],
+    };
+    expect(diffDynamicAgents(saved, generated)).toEqual([
+      { name: 'eu_analyst', change: 'changed', fields: ['model', 'prompt'] },
+      { name: 'scout', change: 'dropped' },
+      { name: 'writer', change: 'changed', fields: ['tools'] },
+      { name: 'fresh_agent', change: 'added' },
+    ]);
+  });
+  it('treats plans without dynamicAgents as empty', () => {
+    expect(diffDynamicAgents({}, {})).toEqual([]);
+    expect(diffDynamicAgents({}, { dynamicAgents: [agent('a')] })).toEqual([
+      { name: 'a', change: 'added' },
+    ]);
   });
 });

@@ -3,6 +3,7 @@ import {
   AgentConfigRecordSchema,
   CatalogAgentRecordSchema,
   OrgSettingsRecordSchema,
+  RunRecordSchema,
   tableKeys,
 } from '../src/records';
 
@@ -135,5 +136,48 @@ describe('CatalogAgentRecordSchema', () => {
 
   it('keys catalog agents in the AGENT_CATALOG partition', () => {
     expect(tableKeys.catalogAgent('x')).toEqual({ pk: 'AGENT_CATALOG', sk: 'AGENT#x' });
+  });
+});
+
+describe('RunRecordSchema replan fields (D-36)', () => {
+  const base = {
+    runId: 'r1',
+    workflowId: 'wf',
+    planVersion: 2,
+    status: 'succeeded',
+    trigger: 'manual',
+    startedAt: '2026-12-07T00:00:00Z',
+  };
+  it('still parses a run recorded before D-36', () => {
+    expect(RunRecordSchema.safeParse(base).success).toBe(true);
+    expect(RunRecordSchema.safeParse({ ...base, replanned: true }).success).toBe(true);
+  });
+  it('parses the starting version, planner attempts and dynamic agent changes', () => {
+    const parsed = RunRecordSchema.parse({
+      ...base,
+      replanned: true,
+      startingPlanVersion: 2,
+      plannerAttempts: 2,
+      dynamicAgentChanges: [
+        { name: 'eu_analyst', change: 'changed', fields: ['prompt'] },
+        { name: 'scout', change: 'dropped' },
+      ],
+    });
+    expect(parsed.plannerAttempts).toBe(2);
+    expect(parsed.dynamicAgentChanges).toHaveLength(2);
+  });
+  it('rejects an unknown change kind or field', () => {
+    expect(
+      RunRecordSchema.safeParse({
+        ...base,
+        dynamicAgentChanges: [{ name: 'a', change: 'kept' }],
+      }).success,
+    ).toBe(false);
+    expect(
+      RunRecordSchema.safeParse({
+        ...base,
+        dynamicAgentChanges: [{ name: 'a', change: 'changed', fields: ['name'] }],
+      }).success,
+    ).toBe(false);
   });
 });

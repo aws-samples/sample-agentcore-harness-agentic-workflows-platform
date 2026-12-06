@@ -466,6 +466,36 @@ describe('GET /runs/{runId}', () => {
     expect(run.dynamicAgents).toEqual(sourcePlan.dynamicAgents);
     expect(run.taskWorkers).toEqual({ t1: 'eu_analyst' });
   });
+  it('returns the replan provenance PrepareRun recorded (D-36)', async () => {
+    const changes = [{ name: 'eu_analyst', change: 'changed', fields: ['prompt'] }];
+    routeDdb({
+      get: () => ({
+        Item: {
+          pk: `RUN#${RUN_ID}`,
+          sk: 'META',
+          runId: RUN_ID,
+          workflowId: WORKFLOW_ID,
+          planVersion: 2,
+          status: 'succeeded',
+          replanned: true,
+          startingPlanVersion: 2,
+          plannerAttempts: 2,
+          dynamicAgentChanges: changes,
+          plan: sourcePlan,
+        },
+      }),
+      query: () => ({ Items: [] }),
+    });
+    const response = await handler(event('GET', `/runs/${RUN_ID}`, undefined, USER));
+    const { run } = JSON.parse(response.body);
+    expect(run).toMatchObject({
+      planVersion: 2,
+      replanned: true,
+      startingPlanVersion: 2,
+      plannerAttempts: 2,
+      dynamicAgentChanges: changes,
+    });
+  });
 });
 
 describe('PUT /workflows/{id}/plan with dynamic agents', () => {

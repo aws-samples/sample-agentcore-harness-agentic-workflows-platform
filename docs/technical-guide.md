@@ -29,7 +29,7 @@ The README's seven steps, with the platform mechanics filled in:
 6. Every task output is persisted to S3, with a task record (status, timing, token usage) in DynamoDB. Dependent tasks receive their dependencies' outputs inlined into their prompts (budgeted per dependency and per prompt).
 7. A report harness assembles all task outputs into the final artifact. Failed tasks are recorded, their dependents are skipped with a reason, and the report explicitly notes the gaps — partial results beat total failure.
 
-Two plan modes: `static` (default — scheduled runs execute the reviewed, versioned plan) and `replan-each-run` (the planner re-runs at execution time). Failure handling is policy-driven per workflow: `contain` (default), `fail-fast`, or `retry-run` (≤3 attempts).
+Two plan modes: `static` (default — scheduled runs execute the reviewed, versioned plan) and `replan-each-run` (the planner re-runs at execution time, starting from the latest saved plan and changing only what it must, D-36). Failure handling is policy-driven per workflow: `contain` (default), `fail-fast`, or `retry-run` (≤3 attempts).
 
 **Architecture diagram**: the editable source is [`architecture.drawio`](architecture.drawio) — open it with [draw.io](https://app.diagrams.net) or the Draw.io VS Code extension, and re-export [`architecture.svg`](architecture.svg) after changes.
 

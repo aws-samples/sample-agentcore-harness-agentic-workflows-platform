@@ -50,6 +50,7 @@ import {
 import { RunStatus } from '../components/status';
 import { formatDateTime } from '../format';
 import { useRecordVisit } from '../recents';
+import { planSectionDescription, runPlanLabel } from '../runPlan';
 import { useShell } from '../shell/AppShell';
 
 const DRAFT_POLL_MS = 3_000;
@@ -479,7 +480,8 @@ export default function WorkflowDetailPage() {
                   {
                     value: 'replan-each-run',
                     label: 'Replan each run',
-                    description: 'The planner drafts a fresh plan from the goal on every run.',
+                    description:
+                      'The planner replans on every run, starting from the latest saved plan and changing only what it must.',
                   },
                 ]}
               />
@@ -631,7 +633,7 @@ export default function WorkflowDetailPage() {
           header={
             <Header
               variant="h2"
-              description="Draft with the planner, review and edit, then save. Saving creates a new plan version."
+              description={planSectionDescription(workflow.planMode)}
               actions={
                 <SpaceBetween direction="horizontal" size="xs">
                   {plan && !draft && (
@@ -862,7 +864,7 @@ export default function WorkflowDetailPage() {
             },
             { id: 'status', header: 'Status', cell: (run) => <RunStatus status={run.status} /> },
             { id: 'trigger', header: 'Trigger', cell: (run) => run.trigger },
-            { id: 'plan', header: 'Plan', cell: (run) => `v${run.planVersion}` },
+            { id: 'plan', header: 'Plan', cell: (run) => runPlanLabel(run, 'short') },
           ]}
           empty={
             <Box textAlign="center" color="inherit" padding="s">

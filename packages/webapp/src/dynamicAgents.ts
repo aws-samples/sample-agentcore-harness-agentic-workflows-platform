@@ -106,6 +106,23 @@ export function toolGuidanceLabel(tools: readonly string[] | undefined): string 
   return tools.length > 0 ? tools.join(', ') : 'no tools';
 }
 
+/**
+ * Tools multiselect placeholder. Cloudscape shows it in the trigger even
+ * while tokens are selected below, so it must not describe the selection.
+ */
+export const TOOLS_PLACEHOLDER = 'Choose tools';
+
+/** Tools field description: the advisory note plus what the current list means. */
+export function toolsFieldDescription(tools: readonly string[] | undefined): string {
+  const base = 'Guidance for the agent; the harness can reach every tool.';
+  if (tools === undefined) {
+    return `${base} None chosen yet: the agent gets no tool guidance and picks its own tools.`;
+  }
+  return tools.length > 0
+    ? `${base} Leave it empty for an agent that works from its inputs only.`
+    : `${base} None chosen: the agent works from its inputs only.`;
+}
+
 /** Tool options for a dynamic agent, keeping stale selections visible and removable. */
 export function dynamicToolOptions(
   available: readonly string[],

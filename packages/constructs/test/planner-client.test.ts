@@ -118,6 +118,49 @@ describe('buildPlannerUserMessage', () => {
   });
 });
 
+describe('buildPlannerUserMessage with a saved starting plan (D-36)', () => {
+  const saved = {
+    version: 1 as const,
+    goal: 'Map the market.',
+    dynamicAgents: [{ name: 'eu_analyst', tools: ['tavily_search'], prompt: 'Edited by the owner.' }],
+    tasks: [
+      {
+        id: 'eu',
+        name: 'EU pricing',
+        worker: 'eu_analyst',
+        prompt: 'Compare EU prices.',
+        dependsOn: [],
+        allowedTools: [],
+      },
+    ],
+    report: { worker: 'report_generator', format: 'markdown' as const, instructions: 'Write it.' },
+  };
+  it('adds the saved plan and the keep-what-fits rule after the dynamic agents section', () => {
+    const message = buildPlannerUserMessage('Map the market.', workers, models, dynamic, {
+      version: 3,
+      plan: saved,
+    });
+    expect(message).toContain('# Saved plan (your starting point)');
+    expect(message).toContain('reviewed and saved this plan as version 3');
+    expect(message).toContain('change only what you must');
+    expect(message).toContain('Keep the "id" of every task you keep');
+    expect(message).toContain('do not rename, reword or re-tool it');
+    expect(message).toContain(JSON.stringify(saved, null, 2));
+    const dynamicAt = message.indexOf('# Dynamic agents');
+    const savedAt = message.indexOf('# Saved plan');
+    const produceAt = message.indexOf('Produce the plan now.');
+    expect(savedAt).toBeGreaterThan(dynamicAt);
+    expect(produceAt).toBeGreaterThan(savedAt);
+  });
+  it('is unchanged without a starting plan', () => {
+    expect(buildPlannerUserMessage('Map the market.', workers, models, dynamic, undefined)).toBe(
+      buildPlannerUserMessage('Map the market.', workers, models, dynamic),
+    );
+    expect(buildPlannerUserMessage('Map the market.', workers, models, dynamic)).not.toContain(
+      '# Saved plan',
+    );
+  });
+});
 describe('derivePlanDraftProgress with dynamic agents', () => {
   const agents =
     '"dynamicAgents":[{"name":"pricing_analyst","prompt":"Compare prices."},{"name":"tone_editor","prompt":"Edit."}]';
