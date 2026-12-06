@@ -55,14 +55,29 @@ export interface ExtractedUsage {
   outputTokens: number;
 }
 
+function toCount(value: unknown): number {
+  const n = Number(value ?? 0);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+/**
+ * Converse usage reports prompt-cache reads and writes separately from
+ * `inputTokens`, which then counts only the uncached tail of the prompt.
+ * `inputTokens` here is the full prompt sent: uncached + cache read + cache
+ * write. When the cache fields are absent but `totalTokens` is larger than
+ * input + output (the live harness response), the difference is cached input.
+ */
 export function extractUsage(invocation: unknown): ExtractedUsage {
   const inv = (invocation ?? {}) as Record<string, any>;
   const usage = inv.usage ?? inv.Usage ?? inv.metadata?.usage ?? inv.Metadata?.Usage ?? {};
-  const input = usage.inputTokens ?? usage.InputTokens ?? 0;
-  const output = usage.outputTokens ?? usage.OutputTokens ?? 0;
+  const output = toCount(usage.outputTokens ?? usage.OutputTokens);
+  const input =
+    toCount(usage.inputTokens ?? usage.InputTokens) +
+    toCount(usage.cacheReadInputTokens ?? usage.CacheReadInputTokens) +
+    toCount(usage.cacheWriteInputTokens ?? usage.CacheWriteInputTokens);
+  const total = toCount(usage.totalTokens ?? usage.TotalTokens);
   return {
-    inputTokens: Number.isFinite(Number(input)) ? Number(input) : 0,
-    outputTokens: Number.isFinite(Number(output)) ? Number(output) : 0,
+    inputTokens: Math.max(input, total - output),
+    outputTokens: output,
   };
 }
 
