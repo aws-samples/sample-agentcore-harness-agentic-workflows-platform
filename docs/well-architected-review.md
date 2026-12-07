@@ -7,7 +7,10 @@ Severity: **H** (address before production), **M** (address early in
 production), **L** (accepted trade-off to revisit).
 
 Reviewed: September 2026, against the state of `main` after the marketing
-roster, memory, cost-attribution, and observability changes.
+roster, memory, cost-attribution, and observability changes. Updated
+December 2026 for the security-scan remediation (D-38): scoped model
+invocation, cdk-nag checks on every synth, dependency upgrades, and new
+execution and access logs.
 
 ## Summary — before production shortlist
 
@@ -24,7 +27,9 @@ roster, memory, cost-attribution, and observability changes.
 
 Items resolved since the initial review (tenancy enforcement, alarm
 notification wiring, Lambda log retention, artifact lifecycle, bucket CORS,
-SPA security headers) are recorded in the
+SPA security headers, model-invocation scoping, dependency vulnerabilities,
+IaC rule checks, execution and API access logs, a TLS-only alarm topic) are
+recorded in the
 [remediation log](#remediation-log) at the end of this document.
 
 ---
@@ -32,7 +37,9 @@ SPA security headers) are recorded in the
 ## 1. Operational Excellence
 
 **In place (verified):**
-- One-construct provisioning (`AgenticFoundation`) — infrastructure is reviewable configuration; 136 synth/unit tests including IAM guards; a headless UI smoke test (`scripts/browser-smoke.mjs`).
+- One-construct provisioning (`AgenticFoundation`) — infrastructure is reviewable configuration; synth/unit tests including IAM guards; a headless UI smoke test (`scripts/browser-smoke.mjs`).
+- cdk-nag `AwsSolutionsChecks` on every synth of the reference stack, with 0 non-compliant findings. Every suppression is scoped to a resource path and carries a written reason (`examples/marketing-workflow/lib/nag-suppressions.ts`), and `test/nag.test.ts` fails `npm test` on any new unsuppressed finding.
+- The interpreter state machine logs every execution (`/aws/vendedlogs/states/…`, log level ALL with execution data excluded, so task outputs and report text never reach the logs), and the HTTP API writes access logs with request metadata only. Both keep 3 months.
 - CloudWatch dashboard per workload; execution-failure alarm; scheduler DLQ + alarm.
 - Decision log (`docs/decisions.md`) capturing live-verified service behaviors — unusual and valuable.
 - Runtime configuration (prompts, models, thinking effort) changeable without redeploy, with deployed defaults always restorable.
@@ -42,6 +49,7 @@ SPA security headers) are recorded in the
 - **M — Alarm coverage is minimal.** Run-failure and scheduler-DLQ alarms now notify the per-workload SNS topic (see remediation log), but that is the entire alarm set. Add alarms for API 5xx rate, planner-job failures, harness runtime errors (log metric filters or `aws/spans`), and Bedrock throttling.
 - **H — No delivery pipeline.** All deploys this cycle were workstation-run. For production: a pipeline (CodePipeline/GitHub Actions) running build → tests → synth diff → staged deploy, with the direct-update caveat documented (change-set deploys false-negative on IAM tag-only changes — live finding).
 - **M — Runbooks are partial.** `new-agent-in-a-day.md` covers authoring; there is no incident runbook (stuck run, zombie execution reconciliation exists in code but isn't documented for operators, harness "Internal Failure" on update, memory janitor timeout).
+- **L — Lambda runtime upgrades.** Functions are pinned to Node.js 22.x and Python 3.13 (cdk-nag L1 is suppressed for that reason). Track runtime deprecation dates and ship each upgrade as its own live-verified change.
 - **L — Report quality is a rubric, not a gate.** `evals/report-quality-rubric.md` is manual. Consider a scheduled LLM-as-judge eval over recent artifacts with a dashboard metric.
 
 ## 2. Security
@@ -51,15 +59,19 @@ SPA security headers) are recorded in the
 - Per-workload KMS CMK with rotation; DDB + S3 + logs encrypted; S3 block-public-access + SSL enforced; presigned URLs scoped to the run prefix.
 - Cognito JWT on every route; self-signup disabled; 12-char password policy; admin mutations gated server-side.
 - Secrets never reach agent configs or agent-readable env.
+- Harness model invocation is scoped (D-38): the execution role allows this account's inference profiles and foundation models in the stack's region, and foundation models in other regions only when called through one of those profiles (`bedrock:InferenceProfileArn` condition). Live-verified for the Opus, Sonnet and Haiku 5.5 cross-region profiles, including per-invocation model overrides.
+- The alarm topic is TLS-only, with an explicit Allow for CloudWatch to publish, conditioned on the account and alarm ARNs.
 
 **Findings:**
 
-- **H — No WAF, no throttling.** CloudFront (webapp) and the HTTP API have no WAF web ACL and no configured throttle (HTTP API account-default limits only). The API fronts expensive operations (plan drafting = deep-model invocation): add AWS WAF (managed rules + rate-based rule) and route-level throttling, especially `POST /workflows/*/plan-drafts` and `/run`.
+- **H — No WAF, no throttling.** CloudFront (webapp) and the HTTP API have no WAF web ACL and no configured throttle (HTTP API account-default limits only). The API fronts expensive operations (plan drafting = deep-model invocation): add AWS WAF (managed rules + rate-based rule) and route-level throttling, especially `POST /workflows/*/plan-drafts` and `/run`. (cdk-nag CFR2 is suppressed against this item.)
 - **H — Per-task tool scoping is not runtime-enforced.** The service-side `allowedTools` filter is disabled (any concrete list exposes zero tools — D-24) and Cedar policies are metadata. A prompt-injected worker can call any tool its harness carries. Mitigations until AWS fixes: keep harness-level tool grants minimal (done), monitor tool-call spans, revisit D-24 each AgentCore release. Dynamic agents (D-34) widen the exposure: the shared `dynamic_agent` harness carries every tool (gateway, browser, code interpreter) and runs planner-written prompts, which replan-each-run workflows create and run without review (accepted risk R-1). Their planner-chosen `tools` list is prompt guidance only, not enforcement. Each task record now lists the tools its session called, and the run page flags calls outside a dynamic or catalog agent's list (D-37), which shows drift after the fact but does not prevent it. Any workflow owner, not only an admin, can also write these system prompts by saving a static plan; prompt overrides were admin-only before (D-19).
 - **M — Cognito hardening.** No MFA, no threat protection / advanced security mode, default token validity. Enable MFA (at least for `admin`), plus adaptive auth if moving beyond a demo user base.
 - **M — Secret rotation.** Tool API keys are create-once. Tavily's key is read at deploy time by the gateway credential provider (rotation requires redeploy — document or automate); NewsAPI/EnsembleData keys are call-time reads and rotate cleanly.
 - **L — S3 CORS `allowedOrigins: ['*']`** on the artifacts bucket (GET-only, presigned-auth). Tighten to the CloudFront origin for defense in depth.
 - **L — CloudTrail/data events** — no explicit trail configuration in-repo; production accounts should ensure management + relevant data events (S3 artifacts bucket, DDB) per org policy.
+- **L — Default CloudFront certificate.** The SPA is served on `*.cloudfront.net`, whose minimum TLS version CloudFront fixes. With a custom domain and certificate, set the minimum protocol to `TLSv1.2_2021` (cdk-nag CFR4).
+- **L — Wildcards with no resource-level permissions (accepted, D-38).** X-Ray segments, telemetry and sampling; `cloudwatch:PutMetricData` (conditioned to the `bedrock-agentcore` namespace); `bedrock:ListFoundationModels` and `ListInferenceProfiles`; AgentCore `ListMemories`; and browser and code-interpreter sessions, whose ids the service generates. None of these actions can be scoped to a resource ARN.
 
 Code-level security findings — tenancy enforcement, LLM-output rendering,
 CORS/CSP, auth flow, dependencies, egress — are detailed in the
@@ -110,7 +122,7 @@ section below.
 **Findings:**
 
 - **M — No cost ceiling per run/workflow.** Bounded only by plan size (≤25 tasks, planner told 3–6) × `maxIterations` × `maxTokens`. A misbehaving scheduled workflow burns until noticed. Add: AWS Budgets alert on the workload tag, an alarm on token-usage rate, and (roadmap) a per-run token budget enforced by the interpreter.
-- **L — Log retention gaps remain** for the workload tool Lambdas and the service-created harness runtime log groups (`/aws/bedrock-agentcore/runtimes/*`) — interpreter and API Lambdas are now bounded at 3 months (see remediation log). Harness runtime groups need `logs.LogGroup` pre-creation or a retention-setter.
+- **L — Log retention gaps remain** for the workload tool Lambdas and the service-created harness runtime log groups (`/aws/bedrock-agentcore/runtimes/*`) — interpreter and API Lambdas, the interpreter's execution log group and the HTTP API access logs are bounded at 3 months (see remediation log). Harness runtime groups need `logs.LogGroup` pre-creation or a retention-setter.
 - **M — Cost-attribution gaps to close (roadmap already agreed):** persist effective `modelId` per task, capture planner token usage from stream metadata, price table × ledger for dollars-per-step, cross-workflow usage rollup. Raw token data is captured; dollars are not yet computed.
 - **L — Cost allocation activation is manual** per payer account and non-retroactive — documented in the README; keep it in the new-environment runbook.
 
@@ -151,6 +163,8 @@ architecture posture.
 | Streaming chat endpoint is never public | `AgenticApi` chat-stream Function URL + `chat-stream.ts` | URL auth is `AWS_IAM`; only the SPA's CloudFront distribution may invoke it (OAC SigV4, resource policy scoped to that distribution ARN — a NONE-auth first cut was stripped by account guardrails within minutes, D-30); the handler independently verifies the Cognito id token (`aws-jwt-verify`, pool + client id) before any AWS call; function role is read-only plus invoke on the single `report_chat` harness — saves go through the authorizer-guarded router |
 | Report edits are reviewed, versioned, and scoped | `report-chat.ts`, `report-sections.ts`, `PUT /runs/{id}/report` | Every proposal is validated against the current report and applied only on an explicit owner/admin save; each save is a new `report.v<n>.md` (the generated original is immutable) with `savedBy`, and a stale `baseVersion` is rejected with 409; no unfenced-prose inference of edits (removed after it absorbed chat text into a saved report, D-31) |
 | Repo hygiene | git | No hardcoded credentials in tracked files (pattern scan); `cdk.out` untracked |
+| Scoped model invocation | harness execution roles | Three statements replace `*`; cross-region legs only through the account's inference profiles; exact ARNs and the condition pinned in tests; live-verified (D-38) |
+| IaC rule checks | `examples/marketing-workflow` synth | cdk-nag `AwsSolutionsChecks`, 0 non-compliant; path-scoped suppressions with reasons; `nag.test.ts` gate |
 
 ### SEC-L4 · Tenancy is owner-or-admin on mutations, open on reads
 
@@ -200,19 +214,23 @@ script substantially harder — which matters because the ID token lives in
   to Cognito over TLS). Acceptable; SRP (`USER_SRP_AUTH`) avoids
   transmitting the password at all and is the better default.
 - No MFA and no Cognito threat protection (advanced security). Enable MFA
-  at least for the `admin` group.
+  at least for the `admin` group. (cdk-nag COG2 and COG8 are suppressed
+  against this item.)
 - Sessions are ID-token-only with ~1 h validity and no refresh token
   persisted — a security-positive trade (bounded token lifetime) with a UX
   cost; keep it deliberate.
 
-### SEC-M4 · Dependency vulnerabilities and no audit cadence
+### SEC-M4 · Dependency vulnerabilities and audit cadence
 
-`npm audit`: 2 moderate findings in `react-router`/`react-router-dom`
-(open-redirect via backslash in `<Link>`/`useNavigate`; an SSR hydration
-deserialization issue that does not apply to this client-rendered SPA).
-Fix is a major-version upgrade. More important than the specific CVEs:
-there is no Dependabot/renovate/audit gate in the repo. Add one alongside
-the CI pipeline (shortlist item 4).
+Resolved for the current tree (D-38). The open Dependabot updates
+(`react-router` 7, `vite`, `dompurify`, `undici`, `zod` 4) were merged
+together with `vitest` 5 and `aws-cdk-lib` 2.278, and `npm audit` dropped
+from 2 critical, 7 high and 4 moderate findings to 2 low. The residual is
+one advisory (GHSA-3924-r96c-gp9w) in the `minimatch` copy bundled inside
+`aws-cdk-lib`, which an npm override cannot replace. Dependabot opens
+security-update PRs on GitHub, but nothing fails a build when a new
+advisory appears: add `npm audit --audit-level=high` to the CI pipeline
+(shortlist item 4).
 
 ### SEC-M5 · Unmetered expensive endpoints
 
@@ -228,12 +246,19 @@ transcript plus a character-budgeted report and task outputs to the
 bounds prompt size per conversation but not the number of conversations —
 include both chat paths in the same throttling and alarms.
 
-### SEC-L1 · Broad `bedrock:InvokeModel` grant
+### SEC-L1 · `bedrock:InvokeModel` grant (resolved)
 
-Harness execution roles allow `bedrock:InvokeModel*` on `*` (documented
-fast-follow: inference profiles fan out across regional model ARNs).
-Tighten to the specific profile/model ARNs once the profile set stabilizes
-— it also hard-bounds which models a prompt-injected agent could invoke.
+Resolved in D-38. Harness execution roles no longer allow
+`bedrock:InvokeModel*` on `*`. They allow this account's inference profiles
+and foundation models in the stack's region, and foundation models in other
+regions only when called through one of those profiles. Provisioned
+throughput, custom and imported models, and other accounts' profiles are no
+longer reachable; a workload that needs one supplies its own execution
+role. Residual, by design: any model reachable through the account's own
+profiles stays invocable, because model ids are chosen at runtime (catalog
+overrides, per-task overrides, planner-defined agents), so a per-model
+allowlist at synth time would break them. The model catalog remains the
+control on which models agents use.
 
 ### SEC-L2 · Browser tool egress is unbounded
 
@@ -246,9 +271,14 @@ is not currently offered by the managed browser.
 ### SEC-L3 · Audit trail gaps
 
 Settings changes record `updatedBy`/`updatedAt` (good), but plan saves,
-runs, and deletions record at most `createdBy`. Bedrock model-invocation
-logging is off; CloudTrail data events for the artifacts bucket/table are
-not configured in-repo. Decide the audit posture before production.
+runs, and deletions record at most `createdBy`. Partly improved (D-38): the
+interpreter state machine now logs every execution without execution data,
+and the HTTP API writes access logs with request metadata only. Still open:
+Bedrock model-invocation logging is off; CloudTrail data events for the
+artifacts bucket/table are not configured in-repo; and neither the
+artifacts bucket nor the CloudFront distribution writes access logs, since
+both need a dedicated log bucket (cdk-nag S1 and CFR3 are suppressed
+against this item). Decide the audit posture before production.
 
 ### Security fix priority
 
@@ -258,7 +288,7 @@ not configured in-repo. Decide the audit posture before production.
 3. CSP via a custom response-headers policy (SEC-M2) and API CORS
    tightening (SEC-M1).
 4. Cognito MFA + SRP flow (SEC-M3).
-5. Dependency upgrade + audit automation in CI (SEC-M4).
+5. Dependency audit gate in CI (SEC-M4); the upgrades themselves are done.
 6. SEC-L items as the production checklist tail.
 
 ## Known service-dependency risks (live-verified)
@@ -287,3 +317,8 @@ fix was partial:
 | Artifacts accrue forever | Lifecycle rules: noncurrent versions expire at 30 d, incomplete multipart uploads at 7 d | — |
 | SEC-M1: wildcard CORS on bucket + API | Bucket CORS scoped to CloudFront origins (`artifactsCorsOrigins` override for custom domains) | API CORS still `'*'` (same-stack circularity) |
 | SEC-M2: no security headers on the SPA | Managed `SECURITY_HEADERS` response policy (HSTS, nosniff, frame, referrer) on CloudFront | No CSP yet (needs tuned connect-src) |
+| SEC-L1: `bedrock:InvokeModel*` on `*` | Scoped to the account's inference profiles and in-region foundation models; cross-region legs only through those profiles (D-38) | Any model reachable through the account's own profiles stays invocable (runtime model choice) |
+| SEC-M4: dependency vulnerabilities | Dependabot updates merged; `vitest` 5 and `aws-cdk-lib` 2.278; `npm audit` from 2 critical / 7 high / 4 moderate to 2 low (D-38) | One bundled `minimatch` advisory in `aws-cdk-lib`; no CI audit gate |
+| No IaC rule checks | cdk-nag `AwsSolutionsChecks` on every synth, path-scoped suppressions with reasons, `nag.test.ts` gate (D-38) | Suppressed items are owned by shortlist item 1, SEC-M3 and SEC-L3 |
+| SEC-L3: no execution or API audit logs | Interpreter execution logs (no execution data) and HTTP API access logs, 3-month retention (D-38) | Model-invocation logging, CloudTrail data events, S3 and CloudFront access logs |
+| Alarm topic accepted non-TLS publishes | TLS-only topic policy with a source-scoped Allow for CloudWatch (D-38) | — |
