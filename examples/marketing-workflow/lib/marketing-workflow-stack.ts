@@ -38,6 +38,7 @@ import {
 import type { CatalogModel } from '@agentic-platform/plan-schema';
 import { AgenticApi } from '@agentic-platform/api';
 import { TOOL_DEFINITIONS } from '@agentic-platform/tools';
+import { applyNagSuppressions } from './nag-suppressions';
 import { toGatewayToolDefinitions } from './tool-schema-convert';
 
 export interface MarketingWorkflowStackProps extends StackProps {
@@ -263,6 +264,8 @@ export class MarketingWorkflowStack extends Stack {
     }
 
     new CfnOutput(this, 'GatewayArn', { value: gateway.gatewayArn });
+    // Last: path-scoped cdk-nag suppressions need every resource to exist.
+    applyNagSuppressions(this);
   }
 
   private deployWebapp(api: AgenticApi): void {
