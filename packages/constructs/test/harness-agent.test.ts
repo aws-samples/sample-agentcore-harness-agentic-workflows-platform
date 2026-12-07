@@ -163,14 +163,24 @@ describe('HarnessAgent', () => {
         'InvokeFoundationModelsViaInferenceProfiles',
       ]),
     );
-    expect(
-      bySid.InvokeFoundationModelsViaInferenceProfiles.Condition?.ArnLike?.[
-        'bedrock:InferenceProfileArn'
-      ],
-    ).toBeDefined();
-    const resources = JSON.stringify(invoke.map((st) => st.Resource));
-    expect(resources).toContain('inference-profile/*');
-    expect(resources).toContain('application-inference-profile/*');
-    expect(resources).toContain('::foundation-model/*');
+    const arn = (suffix: string) => ({
+      'Fn::Join': ['', ['arn:', { Ref: 'AWS::Partition' }, suffix]],
+    });
+    const profileArns = [
+      arn(':bedrock:ap-southeast-2:123456789012:inference-profile/*'),
+      arn(':bedrock:ap-southeast-2:123456789012:application-inference-profile/*'),
+    ];
+    expect(bySid.InvokeInferenceProfiles.Resource).toEqual(profileArns);
+    expect(bySid.InvokeFoundationModelsInRegion.Resource).toEqual(
+      arn(':bedrock:ap-southeast-2::foundation-model/*'),
+    );
+    // Any-region leg plus the region-less form global profiles route to.
+    expect(bySid.InvokeFoundationModelsViaInferenceProfiles.Resource).toEqual([
+      arn(':bedrock:*::foundation-model/*'),
+      arn(':bedrock:::foundation-model/*'),
+    ]);
+    expect(bySid.InvokeFoundationModelsViaInferenceProfiles.Condition).toEqual({
+      ArnLike: { 'bedrock:InferenceProfileArn': profileArns },
+    });
   });
 });
