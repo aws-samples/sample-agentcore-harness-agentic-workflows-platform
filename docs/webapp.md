@@ -12,7 +12,7 @@ yourself up. Two kinds of users exist:
 | You are… | You can… |
 |---|---|
 | A **user** | Create and run workflows, read every report, ask the report assistant questions, preview proposed edits, and save edits to reports of workflows you created |
-| An **administrator** (member of the `admin` group) | Everything above for any workflow, plus tune agents and organisation settings (step 9) |
+| An **administrator** (member of the `admin` group) | Everything above for any workflow, plus promote dynamic agents into the catalog (step 10) and tune agents and organisation settings (step 11) |
 
 If you want the architecture behind these screens, read the
 [technical guide](technical-guide.md) instead.
@@ -42,8 +42,10 @@ that in the next step.
 **Plan mode** decides what happens on each run:
 
 - **Static** (recommended): every run executes the plan you reviewed and saved.
-- **Replan each run**: the planner drafts a fresh plan every time, so runs can
-  differ from one another.
+- **Replan each run**: the planner replans at every run, starting from the
+  latest plan you saved. It keeps what still fits and changes only what it
+  must, so your saved edits steer each run; run detail shows the saved version
+  it started from and any dynamic agents it changed, dropped or added (D-36).
 
 ![Create workflow](images/webapp/03-create-workflow.png)
 
@@ -63,8 +65,27 @@ Review every task before you save. For each one you can change:
 - the **allowed tools** it may use;
 - the **model**: a stronger model for deep synthesis, a lighter one for lookups.
 
-Click **Save plan**. If something is invalid (an unknown tool, say), the save
-is refused with a message that names the task and the problem.
+**Dynamic agents.** If a step needs a specialist none of the deployed agents
+covers, the planner writes a *dynamic agent* into the plan. It appears in the
+plan's **Dynamic agents** section, and the tasks that use it show
+`worker: <name> (dynamic)`. For each dynamic agent you can review and change:
+
+- the **description** and **prompt**: the prompt is the agent's own
+  instructions, added to the platform's shared rules for dynamic agents;
+- the **base agent**, if the planner built it on a deployed agent (its
+  instructions are included as well);
+- the **model**;
+- the **tools** it should use. Leave the list empty to have it work only from
+  its inputs.
+
+A dynamic agent can reach every tool the deployment has, so the tools list is
+guidance, not a lock. Each task records the tools it actually called (step 6).
+A plan may also reuse an agent from the **dynamic agent catalog** by name
+(step 10).
+
+Click **Save plan**. If something is invalid (an unknown tool, say, or a
+dynamic agent no task uses), the save is refused with a message that names
+the task and the problem.
 
 ![Plan editor](images/webapp/04-plan-editor.png)
 
@@ -88,6 +109,18 @@ The run page refreshes itself every few seconds. Independent tasks run at the
 same time; tasks that depend on others wait for them. As each task finishes,
 its status, duration, and token usage fill in, and you can open its output
 straight away.
+
+Each task's worker is labelled `· dynamic` or `· catalog` when it ran on a
+dynamic agent. The **Tool calls (all attempts)** column lists every tool the
+task called and how many calls failed, counting retries. For a dynamic or
+catalog agent with a tools list, the cell also says **Within its tools list**
+or **Outside its tools list**. Runs from before this column existed show "—".
+
+For a workflow that replans each run, the overview's **Plan** field reads
+*Generated at run time from saved v3* (the saved version the replan started
+from), **Planner attempts** shows how many tries the planner needed, and
+**Generated this run (not reviewed)** lists the dynamic agents the replan
+created, so you can read their prompts before promoting any.
 
 ![Run in progress](images/webapp/06-run-in-progress.png)
 
@@ -191,7 +224,25 @@ Two safeguards are worth knowing:
 Anyone can ask questions and preview proposals. Saving is limited to the
 workflow's owner and administrators.
 
-## 10. Settings (administrators)
+## 10. Promote a dynamic agent (administrators)
+
+A dynamic agent lives inside its plan. To reuse a good one in other
+workflows, promote it into the **dynamic agent catalog**:
+
+1. On the run page (or the workflow page), click **Promote to catalog** next
+   to the agent.
+2. The dialog opens with its name, description, model, tools and prompt
+   filled in. For an agent from a run, it also shows the tools that run
+   called and whether they stayed within the agent's tools list. Read the
+   prompt before you save: it will run with every tool the deployment has.
+3. Save. The agent appears in **Settings → Dynamic agent catalog**, and the
+   planner can assign it in any later plan.
+
+Promotion deploys nothing. From the catalog you can edit an agent (a new
+version), **Retire** it so new plans stop using it, or **Restore** a retired
+one. Users who are not administrators can see the catalog but not change it.
+
+## 11. Settings (administrators)
 
 The **Settings** page tunes the deployed agents without a redeploy, and the
 deployed defaults can always be restored.
@@ -203,6 +254,11 @@ portfolio brief lives here, for example), set a **model override**, and, for
 the planner, its **thinking effort**. Badges show which tools each agent can
 use; those are fixed at deployment. The report assistant (`report_chat`) is
 tuned here too: its grounding and editing rules are its prompt.
+
+The **Dynamic agent catalog** section lists promoted agents with their
+version and who promoted them (step 10). The `dynamic_agent` entry in the
+agent list holds the shared rules every dynamic agent's prompt starts with;
+edit it like any other agent's prompt.
 
 Organisation-wide settings: the **model catalog** the planner chooses from,
 with the guidance it follows when matching models to tasks, and the **report
@@ -226,6 +282,14 @@ each time.
 - **A proposal looked wrong.** Choose **Keep current** for that section, or
   **Dismiss** the whole proposal, and rephrase your request with the exact
   sections you want changed. Nothing was saved.
+- **The plan has a dynamic agent you did not expect.** The planner found no
+  deployed agent for that step. Read its prompt and tools; if a deployed
+  agent can do the job, change the task's worker to it, then click
+  **Remove** on the dynamic agent (a plan with an unused dynamic agent will
+  not save).
+- **A task says "Outside its tools list".** The agent called a tool its list
+  did not name. The call was allowed, because the list is guidance. Check the
+  task output, then tighten the agent's prompt or tools before promoting it.
 - **You see "A new version of this app is available".** Click **Reload**;
   the app has been updated since you opened this tab.
 
@@ -233,7 +297,7 @@ each time.
 
 ## For maintainers: regenerating the screenshots
 
-Steps 1 to 7 and 10 are captured by a Playwright script that signs in,
+Steps 1 to 7 and 11 are captured by a Playwright script that signs in,
 creates a workflow named "Velvet Fox AU spring campaign", drafts and saves a
 plan, executes a full run (Bedrock spend applies), and writes the PNGs to
 `docs/images/webapp/`:
@@ -254,3 +318,10 @@ APP_URL=<WebAppUrl> APP_USER=<user> APP_PASSWORD=<password> RUN_ID=<run-id> \
 
 Both clip the shots to content that names only the fictional portfolio, so
 no real-world brand from live research appears in the published docs.
+
+The dynamic-agent screens (steps 4, 6 and 10) are not in the published
+screenshots yet. `scripts/browser-dynamic-agents.mjs` checks them against a
+deployed app as an administrator and as a member, writing its own
+screenshots to a local folder; its header lists the phases and environment
+variables. The `plan` phase drafts and runs a workflow, so Bedrock spend
+applies.

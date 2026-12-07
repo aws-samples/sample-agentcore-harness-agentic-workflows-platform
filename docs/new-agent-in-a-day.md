@@ -4,6 +4,14 @@ The two-loop path from idea to a governed, deployed agent. Validated by
 walking it end-to-end; the time budget assumes the platform is already
 deployed.
 
+**Check first whether you need a new agent at all.** If the gap is a
+specialist prompt over tools the deployment already has, let the planner
+define a [dynamic agent](technical-guide.md#dynamic-agents) for it, review
+it in the plan, and promote it to the dynamic agent catalog from the run
+page. That takes minutes and deploys nothing. Use this runbook when the
+agent needs its own tools, memory or limits, or a prompt you want reviewed
+and versioned in code.
+
 ## Morning — inner loop (sandbox)
 
 1. **Scaffold** (10 min)

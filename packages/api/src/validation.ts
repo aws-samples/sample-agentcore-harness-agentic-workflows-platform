@@ -1,7 +1,11 @@
 /**
  * Pure validation helpers for the API (unit-tested).
  */
-import { CHAT_MAX_TURNS_LIMIT } from '@agentic-platform/plan-schema';
+import {
+  CHAT_MAX_TURNS_LIMIT,
+  DYNAMIC_AGENT_NAME_PATTERN,
+  DYNAMIC_AGENT_PROMPT_MAX,
+} from '@agentic-platform/plan-schema';
 
 /** EventBridge Scheduler expressions: rate(...) or cron(...). */
 const RATE_PATTERN = /^rate\(\d+ (minute|minutes|hour|hours|day|days)\)$/;
@@ -245,6 +249,173 @@ export function validatePutAgentConfig(
   return { ok: true, value };
 }
 
+/**
+ * Dynamic agent catalog (D-34): promote, edit, or restore one reusable
+ * dynamic agent. The body always carries the full definition. Without
+ * `baseVersion` it is a promotion and must name its `source` (a saved plan
+ * version or a run of the workflow); with `baseVersion` it is an edit of
+ * that version, and `status: 'active'` additionally restores a retired row.
+ * Semantic checks (system/reserved names, basedOn, model, tools) run in the
+ * handler against the live catalogs.
+ */
+const CATALOG_DESCRIPTION_MAX = 1_024;
+const CATALOG_BASED_ON_MAX = 64;
+const CATALOG_TOOL_MAX = 64;
+const CATALOG_TOOLS_MAX = 16;
+export interface CatalogAgentSource {
+  workflowId: string;
+  agentName: string;
+  planVersion?: number;
+  runId?: string;
+}
+export interface CatalogAgentInput {
+  description?: string;
+  prompt: string;
+  basedOn?: string;
+  model?: string;
+  tools?: string[];
+  /** Present → edit (or restore) this version; absent → promotion. */
+  baseVersion?: number;
+  /** True when the body asks to restore a retired row (status: 'active'). */
+  restore: boolean;
+  /** Required for promotion; ignored on edit. */
+  source?: CatalogAgentSource;
+}
+export function validatePutCatalogAgent(
+  name: string,
+  body: unknown,
+): { ok: true; value: CatalogAgentInput } | { ok: false; error: string } {
+  if (!DYNAMIC_AGENT_NAME_PATTERN.test(name)) {
+    return {
+      ok: false,
+      error:
+        'catalog agent name must be snake_case: a lowercase letter, then lowercase letters, digits or underscores, at most 40 characters',
+    };
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { ok: false, error: 'body must be a JSON object' };
+  }
+  const input = body as Record<string, unknown>;
+  const prompt = input.prompt;
+  if (
+    typeof prompt !== 'string' ||
+    prompt.length === 0 ||
+    prompt.length > DYNAMIC_AGENT_PROMPT_MAX
+  ) {
+    return {
+      ok: false,
+      error: `prompt must be a string of 1-${DYNAMIC_AGENT_PROMPT_MAX} chars`,
+    };
+  }
+  const value: CatalogAgentInput = { prompt, restore: false };
+  const optionalString = (
+    field: 'description' | 'basedOn' | 'model',
+    max: number,
+  ): string | undefined => {
+    const raw = input[field];
+    if (raw === undefined || raw === null) {
+      return undefined;
+    }
+    const text = typeof raw === 'string' ? (field === 'model' ? raw.trim() : raw) : null;
+    if (text === null || text.length > max) {
+      return `${field} must be a string of at most ${max} chars`;
+    }
+    if (text.length > 0) {
+      value[field] = text;
+    }
+    return undefined;
+  };
+  const stringError =
+    optionalString('description', CATALOG_DESCRIPTION_MAX) ??
+    optionalString('basedOn', CATALOG_BASED_ON_MAX) ??
+    optionalString('model', AGENT_MODEL_ID_MAX);
+  if (stringError) {
+    return { ok: false, error: stringError };
+  }
+  if (input.tools !== undefined && input.tools !== null) {
+    const tools = input.tools;
+    if (
+      !Array.isArray(tools) ||
+      tools.length > CATALOG_TOOLS_MAX ||
+      !tools.every(
+        (tool) =>
+          typeof tool === 'string' &&
+          tool.length > 0 &&
+          tool.length <= CATALOG_TOOL_MAX,
+      )
+    ) {
+      return {
+        ok: false,
+        error: `tools must be an array of at most ${CATALOG_TOOLS_MAX} tool names (1-${CATALOG_TOOL_MAX} chars each)`,
+      };
+    }
+    value.tools = tools as string[];
+  }
+  if (input.baseVersion !== undefined && input.baseVersion !== null) {
+    const baseVersion = input.baseVersion;
+    if (typeof baseVersion !== 'number' || !Number.isInteger(baseVersion) || baseVersion < 1) {
+      return { ok: false, error: 'baseVersion must be an integer >= 1' };
+    }
+    value.baseVersion = baseVersion;
+  }
+  if (input.status !== undefined) {
+    if (input.status !== 'active') {
+      return {
+        ok: false,
+        error: 'status may only be "active" (restore); retire with DELETE',
+      };
+    }
+    if (value.baseVersion === undefined) {
+      return {
+        ok: false,
+        error: 'restoring a catalog agent (status "active") requires baseVersion',
+      };
+    }
+    value.restore = true;
+  }
+  if (value.baseVersion !== undefined) {
+    return { ok: true, value };
+  }
+  // Promotion: the source must name exactly one saved plan version or run.
+  const source = input.source as Record<string, unknown> | undefined | null;
+  if (!source || typeof source !== 'object' || Array.isArray(source)) {
+    return {
+      ok: false,
+      error:
+        'promotion requires source: { workflowId, agentName, planVersion | runId } (or send baseVersion to edit an existing catalog agent)',
+    };
+  }
+  const { workflowId, agentName, planVersion, runId } = source;
+  if (typeof workflowId !== 'string' || workflowId.length === 0) {
+    return { ok: false, error: 'source.workflowId must be a non-empty string' };
+  }
+  if (typeof agentName !== 'string' || !DYNAMIC_AGENT_NAME_PATTERN.test(agentName)) {
+    return {
+      ok: false,
+      error: 'source.agentName must be the dynamic agent name used in the source plan',
+    };
+  }
+  const hasVersion = planVersion !== undefined && planVersion !== null;
+  const hasRun = runId !== undefined && runId !== null;
+  if (hasVersion === hasRun) {
+    return {
+      ok: false,
+      error: 'source must name exactly one of planVersion or runId',
+    };
+  }
+  if (hasVersion) {
+    if (typeof planVersion !== 'number' || !Number.isInteger(planVersion) || planVersion < 1) {
+      return { ok: false, error: 'source.planVersion must be an integer >= 1' };
+    }
+    value.source = { workflowId, agentName, planVersion };
+  } else {
+    if (typeof runId !== 'string' || runId.length === 0) {
+      return { ok: false, error: 'source.runId must be a non-empty string' };
+    }
+    value.source = { workflowId, agentName, runId };
+  }
+  return { ok: true, value };
+}
 /**
  * Report chat: a conversation turn. `messages` is the prior conversation
  * (oldest first) and the new user question is the final 'user' turn. The

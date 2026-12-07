@@ -14,7 +14,7 @@ Python**, with React unchanged.
 | Action group Lambda (Python) | Gateway tool Lambda (Python) | Same skill — simpler event contract |
 | Agent aliases / versions | Harness versions + endpoints | Nothing (platform-managed) |
 | Orchestration (ReAct trace) | Planner → Step Functions plan interpreter | Nothing (platform-managed) |
-| Knowledge bases | Not in v1 (roadmap) | — |
+| Knowledge bases | Gateway connector target for a Bedrock managed knowledge base ([technical guide](technical-guide.md#amazon-bedrock-managed-knowledge-base-connector-target); not yet verified in this repo), or a Lambda tool that calls `Retrieve` | One `CfnGatewayTarget` and an IAM grant, or one Python file + one JSON file |
 
 Three things get **smaller** than Bedrock Agents:
 

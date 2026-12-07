@@ -15,7 +15,7 @@ roster, memory, cost-attribution, and observability changes.
 |---|---|---|---|
 | 1 | No WAF on CloudFront or the HTTP API; no API throttling limits configured | Security | H |
 | 2 | Prompt-injection surface: fetched web content flows into agent context untreated; no Bedrock Guardrails on output ([SEC-H2](#sec-h2--prompt-injection-has-no-output-side-control)) | Security (GenAI) | H |
-| 3 | Per-task `allowedTools` not runtime-enforced (AgentCore D-24); Cedar scoping is recorded intent only | Security | H (external dependency) |
+| 3 | Per-task `allowedTools` not runtime-enforced (AgentCore D-24); Cedar scoping is recorded intent only. Dynamic agents widen this: one harness with every tool runs planner-written prompts, unreviewed on replan-each-run workflows (D-34, accepted risk R-1), and their `tools` list is advisory; any workflow owner can author those all-tools system prompts in a static plan (admin-only before, D-19) | Security | H (external dependency) |
 | 4 | No CI/CD pipeline in-repo; deploys are workstation-run `cdk deploy` | Operational Excellence | H |
 | 5 | No per-run cost ceiling — a runaway plan is bounded only by maxIterations × maxTokens × task count | Cost | M |
 | 6 | Cognito: no MFA, no advanced security mode; admin group is the only RBAC | Security | M |
@@ -55,7 +55,7 @@ SPA security headers) are recorded in the
 **Findings:**
 
 - **H — No WAF, no throttling.** CloudFront (webapp) and the HTTP API have no WAF web ACL and no configured throttle (HTTP API account-default limits only). The API fronts expensive operations (plan drafting = deep-model invocation): add AWS WAF (managed rules + rate-based rule) and route-level throttling, especially `POST /workflows/*/plan-drafts` and `/run`.
-- **H — Per-task tool scoping is not runtime-enforced.** The service-side `allowedTools` filter is disabled (any concrete list exposes zero tools — D-24) and Cedar policies are metadata. A prompt-injected worker can call any tool its harness carries. Mitigations until AWS fixes: keep harness-level tool grants minimal (done), monitor tool-call spans, revisit D-24 each AgentCore release.
+- **H — Per-task tool scoping is not runtime-enforced.** The service-side `allowedTools` filter is disabled (any concrete list exposes zero tools — D-24) and Cedar policies are metadata. A prompt-injected worker can call any tool its harness carries. Mitigations until AWS fixes: keep harness-level tool grants minimal (done), monitor tool-call spans, revisit D-24 each AgentCore release. Dynamic agents (D-34) widen the exposure: the shared `dynamic_agent` harness carries every tool (gateway, browser, code interpreter) and runs planner-written prompts, which replan-each-run workflows create and run without review (accepted risk R-1). Their planner-chosen `tools` list is prompt guidance only, not enforcement. Each task record now lists the tools its session called, and the run page flags calls outside a dynamic or catalog agent's list (D-37), which shows drift after the fact but does not prevent it. Any workflow owner, not only an admin, can also write these system prompts by saving a static plan; prompt overrides were admin-only before (D-19).
 - **M — Cognito hardening.** No MFA, no threat protection / advanced security mode, default token validity. Enable MFA (at least for `admin`), plus adaptive auth if moving beyond a demo user base.
 - **M — Secret rotation.** Tool API keys are create-once. Tavily's key is read at deploy time by the gateway credential provider (rotation requires redeploy — document or automate); NewsAPI/EnsembleData keys are call-time reads and rotate cleanly.
 - **L — S3 CORS `allowedOrigins: ['*']`** on the artifacts bucket (GET-only, presigned-auth). Tighten to the CloudFront origin for defense in depth.
@@ -99,6 +99,7 @@ section below.
   - *`platformVersion: V2`* (snapshot-based start, aimed at keeping cold starts fast and consistent regardless of image size) is available on `CfnRuntime` but not on `CfnHarness` as at this review.
 - **L — `maxConcurrency: 3` is a demo posture.** Production should size wave fan-out against actual Bedrock TPS/TPM quotas per model, ideally per-model concurrency rather than one global cap.
 - **L — Polling everywhere** (run status ≤5s, draft polling). Fine at low volume; WebSocket/AppSync push is the known v2 item.
+- **L — Dynamic agent catalog payload (D-34, tracked risk CP-1).** GET /settings returns every catalog row with its prompt (up to 20,000 characters each), unpaginated, to every signed-in user, and the Settings, Workflow detail and plan editor views all load it; the planner also lists every active row. Rows come only from admin promotion. Trim prompts from the list response or paginate before the catalog reaches a few hundred rows, and watch planner input tokens.
 
 ## 5. Cost Optimization
 
@@ -122,7 +123,7 @@ section below.
 - **H — Prompt injection.** Workers fetch arbitrary web pages (browser tool) and social content into their context. A hostile page can attempt tool misuse or exfiltration via report content. Current mitigations: minimal harness tool grants, no secrets in agent reach, output is a report reviewed by humans. Missing: Bedrock Guardrails (or equivalent) on worker/report output, an injection-aware fetch policy, and red-team evals.
 - **M — Model invocation logging.** Bedrock invocation logging is not enabled; for audit/compliance in production, enable it (CloudWatch/S3) with the workload CMK — noting prompt content is sensitive.
 - **M — Memory governance.** Cross-session memory is opt-in (post-incident posture) and events expire at 30 days, but there is no PII policy for what workers may store in semantic memory. Document what `brand_intelligence` may retain; keep the opt-in bar high.
-- **L — Human-in-the-loop is a strength.** Plans are reviewed/edited before saving (static mode); keep `replan-each-run` for low-stakes workflows only, since it removes the review gate.
+- **L — Human-in-the-loop is a strength.** Plans are reviewed/edited before saving (static mode); keep `replan-each-run` for low-stakes workflows only, since it removes the review gate: each run may create dynamic agents nobody has reviewed (D-34). Promoting a dynamic agent is the review point for reuse, and the promote dialog shows the tools its run called (D-37).
 - **L — Eval automation.** The report rubric should become a scheduled judge run before production claims about output quality.
 
 ## Security review: detailed findings

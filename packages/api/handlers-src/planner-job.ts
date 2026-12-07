@@ -16,6 +16,7 @@ import {
 import {
   loadAgentConfig,
   loadDeployedWorkerCatalog,
+  loadDynamicPlanningContext,
   loadEffectiveModelCatalog,
   resolveModelInvocation,
 } from '@agentic-platform/constructs/dist/handlers-src/lib/runtime-config';
@@ -83,11 +84,15 @@ export async function handler(event: PlannerJobEvent): Promise<void> {
     // per-invocation systemPrompt.
     const modelCatalog = await loadEffectiveModelCatalog(tableName);
     const plannerConfig = await loadAgentConfig(tableName, 'planner');
+    // Dynamic agents (D-34): undefined when the deployment has no
+    // dynamic_agent harness, so the planner sees today's prompt.
+    const dynamic = await loadDynamicPlanningContext(tableName);
     const result = await generatePlan({
       plannerHarnessArn: requireEnv('PLANNER_HARNESS_ARN'),
       goal,
       workerCatalog: catalog,
       ...(modelCatalog ? { modelCatalog } : {}),
+      ...(dynamic ? { dynamic, workflowId } : {}),
       ...(plannerConfig?.instructionsOverride
         ? { instructionsOverride: plannerConfig.instructionsOverride }
         : {}),

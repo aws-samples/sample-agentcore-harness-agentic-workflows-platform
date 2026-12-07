@@ -2,10 +2,22 @@
  * Typed API client. Attaches the Cognito id token; 401s clear
  * the session and bounce to login.
  */
-import type { PlanDocument, PlanDraftProgress } from '@agentic-platform/plan-schema';
+import type {
+  CatalogAgentRecord,
+  DynamicAgent,
+  DynamicAgentChange,
+  PlanDocument,
+  PlanDraftProgress,
+  ToolCallCount,
+} from '@agentic-platform/plan-schema';
 import { currentToken, signOut } from './auth';
 import { loadConfig } from './config';
+import type { CatalogAgentBody } from './dynamicAgents';
 import { readSseEvents } from './sse';
+
+export type { DynamicAgent, DynamicAgentChange, ToolCallCount };
+/** A promoted dynamic agent as GET /settings returns it (D-34). */
+export type CatalogAgent = CatalogAgentRecord;
 
 export type FailurePolicy = 'contain' | 'fail-fast' | 'retry-run';
 
@@ -69,6 +81,12 @@ export interface SettingsResponse {
   org: OrgSettings;
   deployedModelCatalog: CatalogModelEntry[];
   isAdmin: boolean;
+  /** Optional so an API without dynamic agents still renders. */
+  dynamicAgentsEnabled?: boolean;
+  /** Tools a dynamic agent's advisory `tools` list may name. */
+  dynamicAgentTools?: string[];
+  /** Promoted dynamic agents, every status, sorted by name. */
+  dynamicAgentCatalog?: CatalogAgent[];
 }
 
 export interface RunSummary {
@@ -79,17 +97,32 @@ export interface RunSummary {
   trigger: 'schedule' | 'manual';
   startedAt: string;
   finishedAt?: string;
+  /**
+   * The planner wrote this run's plan at run time; `planVersion` is then the
+   * workflow's latest saved version when the run started. Absent on runs
+   * listed before the runs list carried it.
+   */
+  replanned?: boolean;
+  /** Saved plan version the run-time replan started from (D-36). */
+  startingPlanVersion?: number;
 }
 
 export interface RunDetail extends RunSummary {
   goal?: string;
-  replanned?: boolean;
+  /** Planner attempts of the run-time replan (absent on older runs). */
+  plannerAttempts?: number;
+  /** Saved dynamic agents the replan changed or dropped, and ones it added. */
+  dynamicAgentChanges?: DynamicAgentChange[];
   tokensInputTotal?: number;
   tokensOutputTotal?: number;
   /** Latest report version's key. */
   reportArtifactKey?: string;
   /** Edit history (absent until the first user edit; v1 is implied). */
   reportVersions?: ReportVersion[];
+  /** Dynamic agents defined by the plan this run executed. */
+  dynamicAgents?: DynamicAgent[];
+  /** Worker of each plan task, keyed by task id. */
+  taskWorkers?: Record<string, string>;
 }
 
 export interface TaskView {
@@ -98,6 +131,8 @@ export interface TaskView {
   statusReason?: string;
   artifactKey?: string;
   tokens?: { inputTokens: number; outputTokens: number };
+  /** Tools the task's session called, every attempt (D-37); absent on older runs. */
+  toolCalls?: ToolCallCount[];
   startedAt?: string;
   finishedAt?: string;
 }
@@ -522,4 +557,20 @@ export const api = {
     ),
   putOrgSettings: (patch: OrgSettingsPatch) =>
     request<OrgSettingsPatch & { verified?: boolean }>('PUT', '/settings/org', patch),
+  /**
+   * Promote a plan's dynamic agent into the catalog (body carries `source`),
+   * or edit/restore a catalog agent (body carries `baseVersion`). Admin only.
+   */
+  putCatalogAgent: (name: string, body: CatalogAgentBody) =>
+    request<CatalogAgent>(
+      'PUT',
+      `/settings/dynamic-agents/${encodeURIComponent(name)}`,
+      body,
+    ),
+  /** Retire a catalog agent (kept for history; restore with putCatalogAgent). */
+  retireCatalogAgent: (name: string) =>
+    request<{ name: string; status: 'retired' }>(
+      'DELETE',
+      `/settings/dynamic-agents/${encodeURIComponent(name)}`,
+    ),
 };

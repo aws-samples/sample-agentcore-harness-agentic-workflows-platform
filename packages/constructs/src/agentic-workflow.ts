@@ -59,6 +59,24 @@ export interface AgenticWorkflowProps {
    */
   readonly planner?: HarnessAgent | string;
   /**
+   * Shared harness that runs planner-defined dynamic agents and promoted
+   * catalog agents with per-invocation prompt and model overrides. When
+   * omitted, dynamic agents are disabled. Never part of `workers`.
+   *
+   * A string ARN also needs the `CONFIG/AGENT#dynamic_agent` record in the
+   * workflow table (`defaultInstructions`, `defaultModelId`, optional
+   * `defaultMaxTokens` and `defaultTools`), which `AgenticFoundation` seeds
+   * only for a `HarnessAgent`. Without it every dynamic task fails with
+   * "dynamic_agent runtime config is not seeded".
+   */
+  readonly dynamicAgent?: HarnessAgent | string;
+  /**
+   * Dedicated retrier for harness throttling errors, added before the
+   * generic retrier (15s interval, backoff 2, 2-minute max delay, full
+   * jitter). Default: unset.
+   */
+  readonly throttleRetry?: { errors: string[]; maxAttempts?: number };
+  /**
    * Bedrock models the planner may assign per task via `modelOverride`
    *, each with complexity guidance (e.g. "fast — simple extraction").
    * Offered to the planner in its user message, enforced by semantic plan
@@ -96,6 +114,8 @@ export class AgenticWorkflow extends Construct {
   }>;
   /** Models offered for per-task assignment, for API-layer reuse (D-18). */
   public readonly modelCatalog: CatalogModel[];
+  /** The dynamic_agent harness ARN, when dynamic agents are enabled. */
+  public readonly dynamicAgentArn?: string;
   public readonly handlers: Record<string, lambda.Function>;
 
   constructor(scope: Construct, id: string, props: AgenticWorkflowProps) {
@@ -138,6 +158,15 @@ export class AgenticWorkflow extends Construct {
         ? props.planner
         : props.planner.harnessArn
       : undefined;
+    if (props.dynamicAgent) {
+      this.dynamicAgentArn =
+        typeof props.dynamicAgent === 'string'
+          ? props.dynamicAgent
+          : props.dynamicAgent.harnessArn;
+    }
+    const dynamicEnv: Record<string, string> = this.dynamicAgentArn
+      ? { DYNAMIC_AGENT_HARNESS_ARN: this.dynamicAgentArn }
+      : {};
     const prepareRunFn = this.createHandler(
       'PrepareRunFn',
       'prepare-run',
@@ -151,6 +180,7 @@ export class AgenticWorkflow extends Construct {
           ? { MODEL_CATALOG: JSON.stringify(this.modelCatalog) }
           : {}),
         ...(plannerArn ? { PLANNER_HARNESS_ARN: plannerArn } : {}),
+        ...dynamicEnv,
       },
       props,
       // Replanning holds the Lambda open for the planner invocation.
@@ -171,15 +201,46 @@ export class AgenticWorkflow extends Construct {
     const prepareTaskFn = this.createHandler(
       'PrepareTaskInputFn',
       'prepare-task-input',
-      { ...baseEnv, WORKER_HARNESS_MAP: JSON.stringify(this.workerArns) },
+      {
+        ...baseEnv,
+        WORKER_HARNESS_MAP: JSON.stringify(this.workerArns),
+        ...dynamicEnv,
+      },
       props,
+    );
+    // Every HarnessAgent the interpreter invokes for a task or the report,
+    // so PersistArtifact can read the task session's tool calls (D-37).
+    // ARN-only workers have no memory ARN at synth time and are left out.
+    // Values are memory ids, not ARNs, to stay well inside the 4 KB Lambda
+    // environment limit.
+    const sessionHarnesses = [
+      ...new Set(
+        [
+          ...Object.values(props.workers),
+          ...(props.dynamicAgent ? [props.dynamicAgent] : []),
+        ].filter((ref): ref is HarnessAgent => typeof ref !== 'string'),
+      ),
+    ];
+    const harnessMemoryMap = Object.fromEntries(
+      sessionHarnesses.map((agent) => [
+        agent.harnessArn,
+        Fn.select(1, Fn.split('/', agent.memoryArn)),
+      ]),
     );
     const persistFn = this.createHandler(
       'PersistArtifactFn',
       'persist-artifact',
-      baseEnv,
+      {
+        ...baseEnv,
+        ...(sessionHarnesses.length > 0
+          ? { HARNESS_MEMORY_MAP: JSON.stringify(harnessMemoryMap) }
+          : {}),
+      },
       props,
     );
+    for (const agent of sessionHarnesses) {
+      agent.grantReadSessionEvents(persistFn);
+    }
     const finalizeFn = this.createHandler('FinalizeRunFn', 'finalize-run', {
       TABLE_NAME: props.table.tableName,
     }, props);
@@ -239,6 +300,7 @@ export class AgenticWorkflow extends Construct {
         'runId.$': '$.runId',
         'workflowId.$': '$.workflowId',
         'taskId.$': '$.taskId',
+        'harnessArn.$': '$.prep.taskInput.harnessArn',
         'invocation.$': '$.invocation',
       }),
       payloadResponseOnly: true,
@@ -250,6 +312,7 @@ export class AgenticWorkflow extends Construct {
         'runId.$': '$.runId',
         'workflowId.$': '$.workflowId',
         'taskId.$': '$.taskId',
+        'harnessArn.$': '$.prep.taskInput.harnessArn',
         'failure.$': '$.error',
       }),
       payloadResponseOnly: true,
@@ -275,7 +338,15 @@ export class AgenticWorkflow extends Construct {
       )
       .otherwise(taskDone);
 
-    prepareTask.addCatch(recordTaskFailure, { resultPath: '$.error' });
+    // A failed PrepareTaskInput leaves no $.prep, and a JSONPath to a
+    // missing field fails the execution, so give the failure record an
+    // empty harness (no session ran, so there are no tool calls to read).
+    const noTaskInput = new sfn.Pass(this, 'NoTaskInput', {
+      result: sfn.Result.fromObject({ taskInput: { harnessArn: '' } }),
+      resultPath: '$.prep',
+    });
+    noTaskInput.next(recordTaskFailure);
+    prepareTask.addCatch(noTaskInput, { resultPath: '$.error' });
     invokeWorker.addCatch(recordTaskFailure, { resultPath: '$.error' });
     invokeWorkerWithModel.addCatch(recordTaskFailure, { resultPath: '$.error' });
     invokeWorkerWithOverrides.addCatch(recordTaskFailure, {
@@ -372,6 +443,7 @@ export class AgenticWorkflow extends Construct {
         'runId.$': '$.runContext.runId',
         'workflowId.$': '$.runContext.workflowId',
         taskId: REPORT_TASK_ID,
+        'harnessArn.$': '$.prep.taskInput.harnessArn',
         'invocation.$': '$.invocation',
       }),
       payloadResponseOnly: true,
@@ -383,13 +455,20 @@ export class AgenticWorkflow extends Construct {
         'runId.$': '$.runContext.runId',
         'workflowId.$': '$.runContext.workflowId',
         taskId: REPORT_TASK_ID,
+        'harnessArn.$': '$.prep.taskInput.harnessArn',
         'failure.$': '$.error',
       }),
       payloadResponseOnly: true,
       resultPath: sfn.JsonPath.DISCARD,
     });
 
-    prepareReport.addCatch(recordReportFailure, { resultPath: '$.error' });
+    // Same as NoTaskInput: PrepareReportInput failed, so there is no $.prep.
+    const noReportInput = new sfn.Pass(this, 'NoReportInput', {
+      result: sfn.Result.fromObject({ taskInput: { harnessArn: '' } }),
+      resultPath: '$.prep',
+    });
+    noReportInput.next(recordReportFailure);
+    prepareReport.addCatch(noReportInput, { resultPath: '$.error' });
     invokeReport.addCatch(recordReportFailure, { resultPath: '$.error' });
     invokeReportWithOverrides.addCatch(recordReportFailure, {
       resultPath: '$.error',
@@ -464,11 +543,12 @@ export class AgenticWorkflow extends Construct {
     });
 
     // CustomState resources are not auto-granted: allow invoking every
-    // registered worker harness (and its endpoints), nothing else.
-    const workerResourceArns = Object.values(this.workerArns).flatMap((arn) => [
-      arn,
-      `${arn}/*`,
-    ]);
+    // registered worker harness and the dynamic_agent harness (and their
+    // endpoints), nothing else.
+    const workerResourceArns = [
+      ...Object.values(this.workerArns),
+      ...(this.dynamicAgentArn ? [this.dynamicAgentArn] : []),
+    ].flatMap((arn) => [arn, `${arn}/*`]);
     this.stateMachine.addToRolePolicy(
       new iam.PolicyStatement({
         // Both actions: data plane authorizes as InvokeAgentRuntime (D-12).
@@ -513,12 +593,28 @@ export class AgenticWorkflow extends Construct {
         ResultPath: '$.invocation',
       },
     });
-    // Throttle/transient-friendly retries before failure containment kicks in.
+    // Dedicated throttling retrier first, when configured: SF uses the
+    // first retrier whose errors match.
+    if (props.throttleRetry) {
+      state.addRetry({
+        errors: props.throttleRetry.errors,
+        interval: Duration.seconds(15),
+        maxAttempts: props.throttleRetry.maxAttempts ?? 5,
+        backoffRate: 2,
+        maxDelay: Duration.minutes(2),
+        jitterStrategy: sfn.JitterType.FULL,
+      });
+    }
+    // Throttle/transient-friendly retries before failure containment kicks
+    // in. Full jitter spreads parallel tasks (one shared dynamic_agent
+    // harness) so their retries do not land together.
     state.addRetry({
       errors: ['States.TaskFailed', 'States.Timeout'],
       interval: Duration.seconds(10),
       maxAttempts: 2,
       backoffRate: 2,
+      maxDelay: Duration.minutes(2),
+      jitterStrategy: sfn.JitterType.FULL,
     });
     return state;
   }

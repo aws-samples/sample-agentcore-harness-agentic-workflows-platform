@@ -269,3 +269,15 @@ body {
 .chat-proposal-list li {
   margin: 2px 0;
 }
+
+/* Long snake_case identifiers (task ids, agent and model names) have no
+ * spaces to wrap at; let them break so wrapped tables fit beside the
+ * report assistant drawer instead of scrolling sideways. */
+.break-anywhere {
+  overflow-wrap: anywhere;
+}
+
+/* Short status labels and actions stay on one line inside wrapped tables. */
+.no-wrap {
+  white-space: nowrap;
+}

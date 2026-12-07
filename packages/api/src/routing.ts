@@ -21,7 +21,9 @@ export type RouteKey =
   | 'putReport'
   | 'getSettings'
   | 'putAgentConfig'
-  | 'putOrgSettings';
+  | 'putOrgSettings'
+  | 'putCatalogAgent'
+  | 'retireCatalogAgent';
 
 interface RouteSpec {
   key: RouteKey;
@@ -82,6 +84,18 @@ const ROUTES: RouteSpec[] = [
     segments: ['settings', 'agents', ':agentName'],
   },
   { key: 'putOrgSettings', method: 'PUT', segments: ['settings', 'org'] },
+  // Dynamic agent catalog (D-34): admin-only promote/edit/restore and retire
+  // of reusable dynamic agents; the catalog itself is read via GET /settings.
+  {
+    key: 'putCatalogAgent',
+    method: 'PUT',
+    segments: ['settings', 'dynamic-agents', ':name'],
+  },
+  {
+    key: 'retireCatalogAgent',
+    method: 'DELETE',
+    segments: ['settings', 'dynamic-agents', ':name'],
+  },
 ];
 
 export interface RouteMatch {

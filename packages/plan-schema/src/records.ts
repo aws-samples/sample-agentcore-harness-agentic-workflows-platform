@@ -4,6 +4,7 @@
  * Shared by the interpreter handlers, the API, and the web app.
  */
 import { z } from 'zod';
+import { DYNAMIC_AGENT_FIELDS, DynamicAgentSchema } from './plan';
 
 export const RUN_STATUSES = ['running', 'succeeded', 'partial', 'failed'] as const;
 export const TASK_STATUSES = [
@@ -69,6 +70,34 @@ export type WorkflowRecord = z.infer<typeof WorkflowRecordSchema>;
 /** GSI used to list entities across partitions (workflow catalog). */
 export const LIST_INDEX_NAME = 'gsi1';
 
+/**
+ * Tools the harness itself adds to every agent (D-37). They are in no plan's
+ * tools list, so a tools-list adherence check ignores them.
+ * `retrieve_context` reads tool results the harness offloaded from context.
+ */
+export const HARNESS_INTERNAL_TOOLS: readonly string[] = ['retrieve_context'];
+
+/**
+ * A tool name as a plan's tools list names it. Gateway tools reach the model
+ * as `<GatewayTargetName>___<tool>`; built-in and harness tools are bare.
+ */
+export function normalizeToolName(name: string): string {
+  const at = name.lastIndexOf('___');
+  return at >= 0 ? name.slice(at + 3) : name;
+}
+
+/**
+ * How often a task's harness session called one tool (D-37). Counts cover
+ * every attempt of the task: Step Functions retries and retry-run passes
+ * reuse the same session. `errors` counts tool results with status `error`.
+ */
+export const ToolCallCountSchema = z.object({
+  name: z.string().min(1),
+  calls: z.number().int().min(0),
+  errors: z.number().int().min(0),
+});
+export type ToolCallCount = z.infer<typeof ToolCallCountSchema>;
+
 export const TaskRecordSchema = z.object({
   runId: z.string().min(1),
   taskId: z.string().min(1),
@@ -77,6 +106,12 @@ export const TaskRecordSchema = z.object({
   statusReason: z.string().optional(),
   artifactKey: z.string().optional(),
   tokens: TokenUsageSchema.optional(),
+  /**
+   * Tool calls read from the task's harness session, sorted by name (D-37).
+   * Absent on records written before D-37, for workers registered by ARN
+   * only, and when the best-effort read failed.
+   */
+  toolCalls: z.array(ToolCallCountSchema).optional(),
   startedAt: z.string().optional(),
   finishedAt: z.string().optional(),
 });
@@ -99,6 +134,13 @@ export const ReportVersionSchema = z.object({
 });
 export type ReportVersion = z.infer<typeof ReportVersionSchema>;
 
+/** Record form of DynamicAgentChange (plan.ts diffDynamicAgents, D-36). */
+export const DynamicAgentChangeSchema = z.object({
+  name: z.string().min(1),
+  change: z.enum(['changed', 'dropped', 'added']),
+  fields: z.array(z.enum(DYNAMIC_AGENT_FIELDS)).optional(),
+});
+
 export const RunRecordSchema = z.object({
   runId: z.string().min(1),
   workflowId: z.string().min(1),
@@ -110,6 +152,25 @@ export const RunRecordSchema = z.object({
   maxAttempts: z.number().int().min(1).optional(),
   /** Completed execution passes (retry-run bumps it per retry). */
   attempts: z.number().int().min(1).optional(),
+  /**
+   * The planner wrote this run's plan at run time (replan-each-run). Then
+   * `planVersion` is the workflow's latest saved version when the run
+   * started, not the plan the run executed (that is the run's own `plan`).
+   */
+  replanned: z.boolean().optional(),
+  /**
+   * Saved plan version the run-time replan started from (D-36). Absent on
+   * static runs, on runs recorded before D-36, and when no usable saved plan
+   * existed (the replan then started from the goal alone).
+   */
+  startingPlanVersion: z.number().int().min(1).optional(),
+  /** Planner attempts the run-time replan took, corrective retries included. */
+  plannerAttempts: z.number().int().min(1).optional(),
+  /**
+   * Saved dynamic agents the replan changed or dropped, and agents it added
+   * (D-36). Present only with `startingPlanVersion`; empty = none.
+   */
+  dynamicAgentChanges: z.array(DynamicAgentChangeSchema).optional(),
   tokens: TokenUsageSchema.optional(),
   /** Latest report version's key (the original until a user edit is saved). */
   reportArtifactKey: z.string().optional(),
@@ -205,6 +266,35 @@ export const OrgSettingsRecordSchema = z.object({
 });
 export type OrgSettingsRecord = z.infer<typeof OrgSettingsRecordSchema>;
 
+/** Partition holding promoted (reusable) dynamic agents. */
+export const AGENT_CATALOG_PK = 'AGENT_CATALOG';
+
+export const CATALOG_AGENT_STATUSES = ['active', 'retired'] as const;
+
+/**
+ * A promoted dynamic agent: reusable data, not a deployed harness. It runs
+ * on the shared `dynamic_agent` harness like an inline plan definition.
+ * Retired rows stay for history and can be restored; only active rows are
+ * offered to the planner and resolved at run time.
+ */
+export const CatalogAgentRecordSchema = DynamicAgentSchema.extend({
+  status: z.enum(CATALOG_AGENT_STATUSES),
+  /** Optimistic-concurrency counter: 1 on promotion, +1 per edit/retire. */
+  version: z.number().int().min(1),
+  /** Where it was promoted from (a saved plan version or a run's plan). */
+  source: z.object({
+    workflowId: z.string().min(1),
+    planVersion: z.number().int().min(1).optional(),
+    runId: z.string().min(1).optional(),
+    agentName: z.string().min(1).max(64),
+  }),
+  promotedAt: z.string(),
+  promotedBy: z.string().optional(),
+  updatedAt: z.string().optional(),
+  updatedBy: z.string().optional(),
+});
+export type CatalogAgentRecord = z.infer<typeof CatalogAgentRecordSchema>;
+
 /** DynamoDB single-table key builders. */
 export const tableKeys = {
   workflowMeta: (workflowId: string) => ({
@@ -258,6 +348,11 @@ export const tableKeys = {
   orgSettings: () => ({
     pk: 'CONFIG',
     sk: 'ORG',
+  }),
+  /** Promoted dynamic agent (reusable catalog row). */
+  catalogAgent: (name: string) => ({
+    pk: AGENT_CATALOG_PK,
+    sk: `AGENT#${name}`,
   }),
 } as const;
 

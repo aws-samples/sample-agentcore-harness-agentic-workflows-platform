@@ -26,7 +26,11 @@ import {
   type PlanDraftProgress,
 } from '@agentic-platform/plan-schema';
 import { temporalGroundingBlock } from './prompt-context';
-import type { ResolvedModelInvocation } from './runtime-config';
+import {
+  dynamicAgentPolicy,
+  type DynamicPlanningContext,
+  type ResolvedModelInvocation,
+} from './runtime-config';
 
 const client = new BedrockAgentCoreClient({});
 
@@ -68,6 +72,26 @@ export interface GeneratePlanArgs {
    * Throwing from here never fails the draft.
    */
   onProgress?: (progress: Omit<PlanDraftProgress, 'updatedAt'>) => void;
+  /**
+   * Dynamic agent planning context (loadDynamicPlanningContext). Omit when
+   * the deployment has no dynamic_agent harness: the planner then sees no
+   * "# Dynamic agents" section and validation rejects dynamic agents.
+   */
+  dynamic?: DynamicPlanningContext;
+  /** Workflow being planned: its own promoted agents are exempt from name clashes. */
+  workflowId?: string;
+  /**
+   * The workflow's latest saved plan, for a run-time replan (D-36). The
+   * planner starts from it and changes only what it must, so the owner's
+   * edits steer every run. Omit to plan from the goal alone.
+   */
+  startingPlan?: StartingPlan;
+}
+
+/** A saved plan version that a replan starts from (D-36). */
+export interface StartingPlan {
+  version: number;
+  plan: PlanDocument;
 }
 
 export interface GeneratePlanResult {
@@ -93,10 +117,12 @@ export const PROGRESS_INTERVAL_MS = 500;
 
 const TASKS_KEY = '"tasks"';
 const REPORT_KEY = '"report"';
+const DYNAMIC_AGENTS_KEY = '"dynamicAgents"';
 /**
- * Task `name` values in the partial document. Tasks are the only objects in
- * a plan carrying a `name` field (report has worker/format/instructions), so
- * scanning the text between the `tasks` and `report` keys yields exactly the
+ * Task `name` values in the partial document. Besides tasks, only dynamic
+ * agent definitions carry a `name` field (report has worker/format/
+ * instructions), so scanning the text after the `tasks` key up to the
+ * `report` or `dynamicAgents` key, whichever comes first, yields exactly the
  * task names, in order, each appearing as the model completes it.
  */
 const TASK_NAME_PATTERN = /"name"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
@@ -134,8 +160,11 @@ export function derivePlanDraftProgress(
   const tasksAt = partial.indexOf(TASKS_KEY);
   if (tasksAt >= 0) {
     const reportAt = partial.indexOf(REPORT_KEY, tasksAt);
+    const dynamicAt = partial.indexOf(DYNAMIC_AGENTS_KEY, tasksAt);
+    const ends = [reportAt, dynamicAt].filter((at) => at >= 0);
+    const endAt = ends.length > 0 ? Math.min(...ends) : -1;
     const scope =
-      reportAt >= 0 ? partial.slice(tasksAt, reportAt) : partial.slice(tasksAt);
+      endAt >= 0 ? partial.slice(tasksAt, endAt) : partial.slice(tasksAt);
     TASK_NAME_PATTERN.lastIndex = 0;
     for (let m = TASK_NAME_PATTERN.exec(scope); m; m = TASK_NAME_PATTERN.exec(scope)) {
       taskNames.push(decodeJsonString(m[1] ?? ''));
@@ -191,6 +220,8 @@ export async function generatePlan(
     args.goal,
     args.workerCatalog,
     args.modelCatalog,
+    args.dynamic,
+    args.startingPlan,
   );
   let lastIssues: string[] = [];
 
@@ -221,6 +252,10 @@ export async function generatePlan(
         parsed.plan,
         args.workerCatalog,
         args.modelCatalog,
+        dynamicAgentPolicy(args.dynamic, {
+          checkClashes: true,
+          workflowId: args.workflowId,
+        }),
       );
       if (semanticIssues.length === 0) {
         return { plan: parsed.plan, attempts: attempt, rawText };
@@ -240,16 +275,27 @@ export function buildPlannerUserMessage(
   goal: string,
   workerCatalog: WorkerCatalogEntry[],
   modelCatalog?: ModelCatalogEntry[],
+  dynamic?: DynamicPlanningContext,
+  startingPlan?: StartingPlan,
 ): string {
-  const catalog = workerCatalog
-    .map((worker) => {
+  const catalog = [
+    ...workerCatalog.map((worker) => {
       const tools =
         worker.tools && worker.tools.length > 0
           ? ` (tools: ${worker.tools.join(', ')})`
           : '';
       return `- ${worker.name}${tools}${worker.description ? `: ${worker.description}` : ''}`;
-    })
-    .join('\n');
+    }),
+    ...(dynamic?.promoted ?? []).map((agent) => {
+      const tools =
+        agent.tools === undefined
+          ? 'none listed'
+          : agent.tools.length > 0
+            ? agent.tools.join(', ')
+            : 'none (works from its inputs)';
+      return `- ${agent.name} (reusable dynamic agent; tools: ${tools})${agent.description ? `: ${agent.description}` : ''}`;
+    }),
+  ].join('\n');
   const modelSection =
     modelCatalog && modelCatalog.length > 0
       ? [
@@ -273,7 +319,61 @@ export function buildPlannerUserMessage(
     `# Available workers`,
     catalog,
     ...modelSection,
+    ...(dynamic ? [`# Dynamic agents`, dynamicAgentsSection(dynamic)] : []),
+    ...(startingPlan
+      ? [`# Saved plan (your starting point)`, startingPlanSection(startingPlan)]
+      : []),
     `Produce the plan now. Return ONLY the JSON plan document — no prose, no code fences.`,
+  ].join('\n\n');
+}
+
+/** The "# Dynamic agents" contract shown to the planner when the feature is on. */
+function dynamicAgentsSection(dynamic: DynamicPlanningContext): string {
+  const notes = [
+    dynamic.tools.includes('browser')
+      ? ` "browser" reads and navigates web pages.`
+      : '',
+    dynamic.tools.includes('code_interpreter')
+      ? ` "code_interpreter" runs Python for calculations and data processing.`
+      : '',
+  ].join('');
+  const toolsRule =
+    dynamic.tools.length > 0
+      ? `"tools" is the minimum subset of these tools the role needs: ${dynamic.tools.join(', ')}.${notes} Use "tools": [] for a synthesis-only agent that works from its task inputs.`
+      : `No tools are available to dynamic agents; use "tools": [].`;
+  return [
+    `When no listed worker fits a task, you may define a dynamic agent for it, or specialise a listed system worker by setting "basedOn" to that worker's name. Prefer a listed worker (including a reusable dynamic agent above) whenever one fits.`,
+    `Define dynamic agents in a top-level "dynamicAgents" array placed BEFORE "tasks": "dynamicAgents": [{ "name": "...", "description": "...", "basedOn": "...", "model": "...", "tools": [...], "prompt": "..." }]. "basedOn" and "model" are optional.`,
+    [
+      `Rules:`,
+      `- At most ${dynamic.maxAgents} dynamic agents per plan, and every one must be used by at least one task.`,
+      `- "name" is snake_case: starts with a letter, then only a-z, 0-9 and _, at most 40 characters. It must not equal a listed worker or planner, report_chat or dynamic_agent.`,
+      `- A task that uses a dynamic agent (one defined in this plan or a reusable one listed above) sets "worker" to the agent's name and omits "allowedTools". A reusable agent already has its own tools.`,
+      `- ${toolsRule}`,
+      `- "prompt" is a complete brief for the agent: its role, scope, output format and tool budget. Phrase recency relative to "today"; never write absolute dates.`,
+      `- "model" is an id from "# Available models" chosen by the role's complexity; omit it to use the default model.`,
+      `- The report worker must be a listed worker, never a dynamic agent.`,
+      `- Independent tasks on dynamic agents run in parallel, like any other tasks.`,
+    ].join('\n'),
+  ].join('\n\n');
+}
+
+/**
+ * The saved plan a run-time replan starts from (D-36). Strongly anchored:
+ * the owner saved this plan, so it is the default and the planner needs a
+ * reason (an invalid reference or a changed goal) for each change. The
+ * corrective-retry validation still applies to the result.
+ */
+function startingPlanSection(startingPlan: StartingPlan): string {
+  return [
+    `The workflow owner reviewed and saved this plan as version ${startingPlan.version}. Start from it: keep every task, dependency, worker choice, model choice, prompt and dynamic agent that still fits, and change only what you must.`,
+    [
+      `Change something only when:`,
+      `- it is no longer valid against the lists above (a worker, tool, model or reusable dynamic agent that is gone), or`,
+      `- the research goal above asks for something this plan does not cover, or no longer asks for something it does.`,
+    ].join('\n'),
+    `Keep the "id" of every task you keep. Keep every dynamic agent you keep with its name and definition exactly as saved; do not rename, reword or re-tool it, and do not swap it for a listed worker or a reusable dynamic agent while it still fits.`,
+    JSON.stringify(startingPlan.plan, null, 2),
   ].join('\n\n');
 }
 

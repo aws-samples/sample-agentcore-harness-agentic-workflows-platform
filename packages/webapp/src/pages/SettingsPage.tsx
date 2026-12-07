@@ -21,6 +21,7 @@ import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import Table from '@cloudscape-design/components/table';
 import Textarea from '@cloudscape-design/components/textarea';
 import Toggle from '@cloudscape-design/components/toggle';
 import {
@@ -33,9 +34,12 @@ import { signOut, tokenClaims } from '../auth';
 import {
   api,
   ApiError,
+  type CatalogAgent,
   type CatalogModelEntry,
   type SettingsResponse,
 } from '../api';
+import PromoteDynamicAgentModal from '../components/PromoteDynamicAgentModal';
+import { catalogAgentBody, systemWorkerOptions, toolGuidanceLabel } from '../dynamicAgents';
 import { useShell } from '../shell/AppShell';
 
 export default function SettingsPage() {
@@ -533,6 +537,10 @@ function OrganizationConfiguration() {
         </SpaceBetween>
       </Container>
 
+      {settings.dynamicAgentsEnabled && (
+        <DynamicAgentCatalog settings={settings} onChanged={load} onError={failure} />
+      )}
+
       <Container
         header={
           <Header
@@ -689,5 +697,166 @@ function OrganizationConfiguration() {
         </SpaceBetween>
       </Container>
     </SpaceBetween>
+  );
+}
+
+/**
+ * Promoted dynamic agents (D-34): reusable DynamoDB rows the planner is
+ * offered for every workflow. Admins edit, retire, or restore them; retired
+ * rows stay for history and are neither offered nor resolved at run time.
+ */
+function DynamicAgentCatalog({
+  settings,
+  onChanged,
+  onError,
+}: {
+  settings: SettingsResponse;
+  onChanged: () => Promise<void>;
+  onError: (error: unknown) => void;
+}) {
+  const { notify } = useShell();
+  const [editing, setEditing] = useState<CatalogAgent | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const admin = settings.isAdmin;
+  const rows = settings.dynamicAgentCatalog ?? [];
+
+  const retire = async (row: CatalogAgent) => {
+    setBusy(row.name);
+    try {
+      await api.retireCatalogAgent(row.name);
+      notify({
+        type: 'success',
+        content: `${row.name}: retired — the planner no longer sees it.`,
+      });
+      await onChanged();
+    } catch (error) {
+      onError(error);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const restore = async (row: CatalogAgent) => {
+    setBusy(row.name);
+    try {
+      await api.putCatalogAgent(row.name, {
+        ...catalogAgentBody(row),
+        baseVersion: row.version,
+        status: 'active',
+      });
+      notify({ type: 'success', content: `${row.name}: restored to the catalog.` });
+      await onChanged();
+    } catch (error) {
+      onError(error);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Container
+      header={
+        <Header
+          variant="h2"
+          counter={`(${rows.length})`}
+          description="Promoted dynamic agents. The planner may assign them in any workflow; they run on the shared dynamic_agent harness. Their tools list is guidance only: the harness can reach every tool."
+          actions={
+            !admin ? <Badge color="grey">Read-only (admin group required)</Badge> : undefined
+          }
+        >
+          Dynamic agent catalog
+        </Header>
+      }
+    >
+      <Table
+        variant="embedded"
+        items={rows}
+        trackBy="name"
+        columnDefinitions={[
+          { id: 'name', header: 'Name', cell: (row) => row.name },
+          {
+            id: 'status',
+            header: 'Status',
+            cell: (row) =>
+              row.status === 'active' ? (
+                <Badge color="green">active</Badge>
+              ) : (
+                <Badge color="grey">retired</Badge>
+              ),
+          },
+          { id: 'basedOn', header: 'Derived from', cell: (row) => row.basedOn ?? '—' },
+          {
+            id: 'model',
+            header: 'Model',
+            cell: (row) => row.model ?? 'dynamic agent default',
+          },
+          { id: 'tools', header: 'Tools', cell: (row) => toolGuidanceLabel(row.tools) },
+          { id: 'version', header: 'Version', cell: (row) => `v${row.version}` },
+          { id: 'promotedBy', header: 'Promoted by', cell: (row) => row.promotedBy ?? '—' },
+          ...(admin
+            ? [
+                {
+                  id: 'actions',
+                  header: 'Actions',
+                  cell: (row: CatalogAgent) => (
+                    <SpaceBetween direction="horizontal" size="xs">
+                      <Button
+                        variant="inline-link"
+                        disabled={busy !== null}
+                        onClick={() => setEditing(row)}
+                      >
+                        Edit
+                      </Button>
+                      {row.status === 'active' ? (
+                        <Button
+                          variant="inline-link"
+                          loading={busy === row.name}
+                          disabled={busy !== null}
+                          onClick={() => void retire(row)}
+                        >
+                          Retire
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="inline-link"
+                          loading={busy === row.name}
+                          disabled={busy !== null}
+                          onClick={() => void restore(row)}
+                        >
+                          Restore
+                        </Button>
+                      )}
+                    </SpaceBetween>
+                  ),
+                },
+              ]
+            : []),
+        ]}
+        empty={
+          <Box textAlign="center" color="text-body-secondary" padding="s">
+            No catalog agents yet. Promote a dynamic agent from a workflow plan or a replanned run.
+          </Box>
+        }
+      />
+      {editing && (
+        <PromoteDynamicAgentModal
+          visible
+          agent={editing}
+          existing={editing}
+          modelCatalog={settings.org.modelCatalog ?? settings.deployedModelCatalog ?? []}
+          tools={settings.dynamicAgentTools ?? []}
+          systemWorkers={systemWorkerOptions(settings.agents)}
+          onDismiss={() => setEditing(null)}
+          onPromoted={(saved) => {
+            setEditing(null);
+            notify({
+              type: 'success',
+              content: `${saved.name}: saved as v${saved.version} — applies from the next plan draft or run.`,
+            });
+            void onChanged();
+          }}
+        />
+      )}
+    </Container>
   );
 }

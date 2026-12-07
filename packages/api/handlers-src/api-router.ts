@@ -35,15 +35,22 @@ import {
 import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import { randomUUID } from 'node:crypto';
 import {
+  AGENT_CATALOG_PK,
+  DYNAMIC_AGENT_NAME,
   LIST_INDEX_NAME,
+  RESERVED_AGENT_NAMES,
   artifactKeys,
   parsePlanDocument,
   tableKeys,
+  validateDynamicAgentDefinition,
   validatePlanAgainstCatalog,
+  type CatalogWorker,
   type ReportVersion,
 } from '@agentic-platform/plan-schema';
 import {
+  dynamicAgentPolicy,
   loadDeployedWorkerCatalog,
+  loadDynamicPlanningContext,
   loadEffectiveModelCatalog,
 } from '@agentic-platform/constructs/dist/handlers-src/lib/runtime-config';
 import { invokeHarnessText } from '@agentic-platform/constructs/dist/handlers-src/lib/planner-client';
@@ -57,7 +64,7 @@ import {
   reportVersionsOf,
   turnLimitError,
 } from './lib/report-chat';
-import { ddb, nowIso, requireEnv } from './lib/common';
+import { ddb, isConditionalCheckFailed, nowIso, requireEnv } from './lib/common';
 import { checkModelIds } from './lib/model-catalog-check';
 import {
   badRequest,
@@ -78,6 +85,7 @@ import {
   validateChatReport,
   validateCreateWorkflow,
   validatePutAgentConfig,
+  validatePutCatalogAgent,
   validatePutOrgSettings,
   validatePutReport,
   validateUpdateWorkflow,
@@ -134,6 +142,10 @@ export async function handler(event: HttpEvent): Promise<HttpResponse> {
         return await putAgentConfig(match.params.agentName!, event);
       case 'putOrgSettings':
         return await putOrgSettings(event);
+      case 'putCatalogAgent':
+        return await putCatalogAgent(match.params.name!, event);
+      case 'retireCatalogAgent':
+        return await retireCatalogAgent(match.params.name!, event);
     }
   } catch (error) {
     console.error('api-router error', { path: event.rawPath, error });
@@ -440,12 +452,273 @@ async function getSettings(event: HttpEvent): Promise<HttpResponse> {
   }
   agents.sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const deployedJson = process.env.MODEL_CATALOG;
+  // Dynamic agents (D-34): the tool set the planner may choose from is the
+  // dynamic_agent harness's deployed tools; the catalog lists every row
+  // (retired too) so admins can restore.
+  const dynamicAgentsEnabled = Boolean(process.env.DYNAMIC_AGENT_HARNESS_ARN);
+  const dynamicTools = agents.find((agent) => agent.name === DYNAMIC_AGENT_NAME)
+    ?.defaultTools;
   return json(200, {
     agents,
     org,
     deployedModelCatalog: deployedJson ? JSON.parse(deployedJson) : [],
     isAdmin: isAdmin(event),
+    dynamicAgentsEnabled,
+    dynamicAgentTools:
+      dynamicAgentsEnabled && Array.isArray(dynamicTools) ? dynamicTools : [],
+    dynamicAgentCatalog: dynamicAgentsEnabled
+      ? await listCatalogAgents(requireEnv('TABLE_NAME'))
+      : [],
   });
+}
+
+/** Every AGENT_CATALOG row (all statuses), keys stripped, sorted by name. */
+async function listCatalogAgents(
+  tableName: string,
+): Promise<Array<Record<string, unknown>>> {
+  const rows: Array<Record<string, unknown>> = [];
+  let cursor: Record<string, unknown> | undefined;
+  do {
+    const page = await ddb.send(
+      new QueryCommand({
+        TableName: tableName,
+        KeyConditionExpression: 'pk = :pk',
+        ExpressionAttributeValues: { ':pk': AGENT_CATALOG_PK },
+        ...(cursor ? { ExclusiveStartKey: cursor } : {}),
+      }),
+    );
+    for (const item of page.Items ?? []) {
+      rows.push(publicCatalogAgent(item));
+    }
+    cursor = page.LastEvaluatedKey;
+  } while (cursor);
+  rows.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  return rows;
+}
+
+function publicCatalogAgent(item: Record<string, unknown>): Record<string, unknown> {
+  const { pk: _pk, sk: _sk, entity: _entity, ...row } = item;
+  return row;
+}
+
+/**
+ * Admin: promote a dynamic agent into the reusable catalog, or edit/restore
+ * a catalog row (D-34). Promotion verifies provenance server-side: the
+ * source plan version (or run of the same workflow) must exist and define
+ * the named agent. Edits are optimistic on `version`. Catalog rows are data
+ * only — nothing is deployed; every catalog agent runs on the shared
+ * dynamic_agent harness.
+ */
+async function putCatalogAgent(
+  name: string,
+  event: HttpEvent,
+): Promise<HttpResponse> {
+  if (!isAdmin(event)) {
+    return forbidden('admin group membership required to manage the dynamic agent catalog');
+  }
+  if (!process.env.DYNAMIC_AGENT_HARNESS_ARN) {
+    return json(503, { error: 'dynamic agents are not enabled in this deployment' });
+  }
+  const validated = validatePutCatalogAgent(name, parseBody(event));
+  if (!validated.ok) {
+    return badRequest(validated.error);
+  }
+  const input = validated.value;
+  const tableName = requireEnv('TABLE_NAME');
+  const catalog: CatalogWorker[] =
+    (await loadDeployedWorkerCatalog(tableName)) ??
+    Object.keys(
+      JSON.parse(requireEnv('WORKER_HARNESS_MAP')) as Record<string, string>,
+    ).map((workerName) => ({ name: workerName }));
+  const systemNames = catalog.map((worker) => worker.name);
+  const modelCatalog = await loadEffectiveModelCatalog(tableName);
+  const dynamic = await loadDynamicPlanningContext(tableName);
+  const def = {
+    ...(input.description !== undefined ? { description: input.description } : {}),
+    prompt: input.prompt,
+    ...(input.basedOn !== undefined ? { basedOn: input.basedOn } : {}),
+    ...(input.model !== undefined ? { model: input.model } : {}),
+    ...(input.tools !== undefined ? { tools: input.tools } : {}),
+  };
+  const issues: string[] = [];
+  if (systemNames.includes(name)) {
+    issues.push(`name: "${name}" clashes with a system worker — pick another name`);
+  } else if ((RESERVED_AGENT_NAMES as readonly string[]).includes(name)) {
+    issues.push(`name: "${name}" clashes with a reserved agent name — pick another name`);
+  }
+  issues.push(
+    ...validateDynamicAgentDefinition(def, {
+      label: name,
+      systemNames,
+      tools: dynamic?.tools ?? [],
+      ...(modelCatalog ? { modelCatalog } : {}),
+    }),
+  );
+  if (issues.length > 0) {
+    return json(400, { error: 'catalog agent failed validation', issues });
+  }
+  // D-20: an invalid model id only surfaces at run time, so verify now.
+  if (def.model !== undefined) {
+    const check = await checkModelIds([def.model]);
+    if (check.invalid.length > 0) {
+      return json(400, {
+        error:
+          'model id not found in Bedrock in this region (checked foundation models and inference profiles)',
+        issues: check.invalid,
+      });
+    }
+  }
+  const key = tableKeys.catalogAgent(name);
+  const now = nowIso();
+  const caller = callerId(event);
+
+  if (input.baseVersion === undefined) {
+    const source = input.source!;
+    let plan: unknown;
+    if (source.planVersion !== undefined) {
+      const version = await ddb.send(
+        new GetCommand({
+          TableName: tableName,
+          Key: tableKeys.planVersion(source.workflowId, source.planVersion),
+        }),
+      );
+      if (!version.Item) {
+        return notFound(`plan v${source.planVersion} of workflow ${source.workflowId}`);
+      }
+      plan = version.Item.plan;
+    } else {
+      const run = await ddb.send(
+        new GetCommand({ TableName: tableName, Key: tableKeys.run(source.runId!) }),
+      );
+      if (!run.Item) {
+        return notFound(`run ${source.runId}`);
+      }
+      if (run.Item.workflowId !== source.workflowId) {
+        return badRequest(
+          `run ${source.runId} does not belong to workflow ${source.workflowId}`,
+        );
+      }
+      plan = run.Item.plan;
+    }
+    const sourceAgents = (plan as { dynamicAgents?: Array<{ name?: unknown }> } | undefined)
+      ?.dynamicAgents;
+    if (!Array.isArray(sourceAgents) || !sourceAgents.some((agent) => agent?.name === source.agentName)) {
+      return badRequest(
+        `the source plan does not define a dynamic agent named "${source.agentName}"`,
+      );
+    }
+    const item = {
+      ...key,
+      entity: 'CATALOG_AGENT',
+      name,
+      ...def,
+      status: 'active',
+      version: 1,
+      source,
+      ...(caller ? { promotedBy: caller } : {}),
+      promotedAt: now,
+    };
+    try {
+      await ddb.send(
+        new PutCommand({
+          TableName: tableName,
+          Item: item,
+          ConditionExpression: 'attribute_not_exists(pk)',
+        }),
+      );
+    } catch (error) {
+      if (isConditionalCheckFailed(error)) {
+        return json(409, { error: `catalog agent "${name}" already exists — edit it instead` });
+      }
+      throw error;
+    }
+    return json(201, publicCatalogAgent(item));
+  }
+
+  // Edit / restore: replace the whole definition, optimistic on version.
+  const names: Record<string, string> = { '#version': 'version' };
+  const values: Record<string, unknown> = {
+    ':base': input.baseVersion,
+    ':next': input.baseVersion + 1,
+    ':now': now,
+    ':by': caller ?? 'unknown',
+  };
+  const sets = ['#version = :next', 'updatedAt = :now', 'updatedBy = :by'];
+  const removes: string[] = [];
+  const fields: Array<keyof typeof def> = ['description', 'prompt', 'basedOn', 'model', 'tools'];
+  for (const field of fields) {
+    names[`#${field}`] = field;
+    if (def[field] === undefined) {
+      removes.push(`#${field}`);
+    } else {
+      sets.push(`#${field} = :${field}`);
+      values[`:${field}`] = def[field];
+    }
+  }
+  if (input.restore) {
+    names['#status'] = 'status';
+    sets.push('#status = :active');
+    values[':active'] = 'active';
+  }
+  let updated: Record<string, unknown> | undefined;
+  try {
+    const result = await ddb.send(
+      new UpdateCommand({
+        TableName: tableName,
+        Key: key,
+        UpdateExpression: `SET ${sets.join(', ')}${
+          removes.length > 0 ? ` REMOVE ${removes.join(', ')}` : ''
+        }`,
+        ConditionExpression: 'attribute_exists(pk) AND #version = :base',
+        ExpressionAttributeNames: names,
+        ExpressionAttributeValues: values,
+        ReturnValues: 'ALL_NEW',
+      }),
+    );
+    updated = result.Attributes;
+  } catch (error) {
+    if (isConditionalCheckFailed(error)) {
+      return json(409, {
+        error: 'catalog agent changed since you loaded it (or does not exist) — reload and retry',
+      });
+    }
+    throw error;
+  }
+  return json(200, publicCatalogAgent(updated ?? {}));
+}
+
+/** Admin: retire a catalog agent (kept for audit and restore). */
+async function retireCatalogAgent(
+  name: string,
+  event: HttpEvent,
+): Promise<HttpResponse> {
+  if (!isAdmin(event)) {
+    return forbidden('admin group membership required to manage the dynamic agent catalog');
+  }
+  try {
+    await ddb.send(
+      new UpdateCommand({
+        TableName: requireEnv('TABLE_NAME'),
+        Key: tableKeys.catalogAgent(name),
+        UpdateExpression:
+          'SET #status = :retired, #version = #version + :one, updatedAt = :now, updatedBy = :by',
+        ConditionExpression: 'attribute_exists(pk)',
+        ExpressionAttributeNames: { '#status': 'status', '#version': 'version' },
+        ExpressionAttributeValues: {
+          ':retired': 'retired',
+          ':one': 1,
+          ':now': nowIso(),
+          ':by': callerId(event) ?? 'unknown',
+        },
+      }),
+    );
+  } catch (error) {
+    if (isConditionalCheckFailed(error)) {
+      return notFound(`catalog agent ${name}`);
+    }
+    throw error;
+  }
+  return json(200, { name, status: 'retired' });
 }
 
 /** Admin: set/clear an agent's prompt override (applied next invocation). */
@@ -665,10 +938,16 @@ async function savePlan(
     ).map((name) => ({ name }));
   // Effective catalog: org admin override wins over the deployed default.
   const modelCatalog = await loadEffectiveModelCatalog(requireEnv('TABLE_NAME'));
+  // Dynamic agents (D-34): undefined policy when the feature is off.
+  const dynamicPolicy = dynamicAgentPolicy(
+    await loadDynamicPlanningContext(requireEnv('TABLE_NAME')),
+    { checkClashes: true, workflowId },
+  );
   const semanticIssues = validatePlanAgainstCatalog(
     parsed.plan,
     catalog,
     modelCatalog,
+    dynamicPolicy,
   );
   if (semanticIssues.length > 0) {
     return json(422, {
@@ -808,7 +1087,8 @@ async function runNow(
   // against (live incident: a pre-validation plan carrying modelOverride
   // "o3" failed every run at ConverseStream depth). Re-validate at the run
   // action so the user gets an actionable 422 instead of a deep run failure.
-  // Static plans only — replan-each-run drafts a fresh validated plan.
+  // Static plans only — replan-each-run starts from the saved plan but the
+  // planner fixes stale references and the result is validated (D-36).
   if (meta.Item.planMode !== 'replan-each-run') {
     const versionItem = await ddb.send(
       new GetCommand({
@@ -824,7 +1104,18 @@ async function runNow(
           JSON.parse(requireEnv('WORKER_HARNESS_MAP')) as Record<string, string>,
         ).map((name) => ({ name }));
       const modelCatalog = await loadEffectiveModelCatalog(tableName);
-      const staleIssues = validatePlanAgainstCatalog(parsed.plan, catalog, modelCatalog);
+      // A catalog agent promoted after the plan was saved must not make the
+      // saved plan stale, so name clashes are not re-checked here.
+      const dynamicPolicy = dynamicAgentPolicy(
+        await loadDynamicPlanningContext(tableName),
+        { checkClashes: false, workflowId },
+      );
+      const staleIssues = validatePlanAgainstCatalog(
+        parsed.plan,
+        catalog,
+        modelCatalog,
+        dynamicPolicy,
+      );
       if (staleIssues.length > 0) {
         return json(422, {
           error: `plan v${version} is no longer valid against the current worker/model catalogs — use "Edit plan" to fix it (or update the catalogs) and save a new version`,
@@ -901,11 +1192,21 @@ async function getRun(runId: string): Promise<HttpResponse> {
     pk: _pk,
     sk: _sk,
     entity: _entity,
-    plan: _plan, // large; clients fetch the plan via the workflow endpoint
+    plan, // large; clients fetch the plan via the workflow endpoint
     ...publicRun
   } = run.Item;
+  // The run's own plan can differ from the workflow's saved plan
+  // (replan-each-run), so surface the parts the run view needs: the dynamic
+  // agents it defined and which worker ran each task (D-34).
+  const runPlan = plan as
+    | { dynamicAgents?: unknown[]; tasks?: Array<{ id: string; worker: string }> }
+    | undefined;
+  const dynamicAgents = runPlan?.dynamicAgents ?? [];
+  const taskWorkers = Object.fromEntries(
+    (runPlan?.tasks ?? []).map((task) => [task.id, task.worker]),
+  );
   return json(200, {
-    run: publicRun,
+    run: { ...publicRun, dynamicAgents, taskWorkers },
     tasks: (tasks.Items ?? []).map((item) => {
       const { pk: _tpk, sk: _tsk, entity: _tentity, ...task } = item;
       return task;

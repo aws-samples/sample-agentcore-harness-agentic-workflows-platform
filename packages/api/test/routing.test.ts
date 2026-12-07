@@ -7,6 +7,7 @@ import {
   validateChatReport,
   validateCreateWorkflow,
   validatePutAgentConfig,
+  validatePutCatalogAgent,
   validatePutOrgSettings,
   validatePutReport,
   validateUpdateWorkflow,
@@ -76,6 +77,107 @@ describe('matchRoute', () => {
       key: 'putOrgSettings',
       params: {},
     });
+  });
+  it('matches the dynamic agent catalog routes on PUT and DELETE only (D-34)', () => {
+    expect(matchRoute('PUT', '/settings/dynamic-agents/eu_regulation_analyst')).toEqual({
+      key: 'putCatalogAgent',
+      params: { name: 'eu_regulation_analyst' },
+    });
+    expect(matchRoute('DELETE', '/settings/dynamic-agents/eu_regulation_analyst')).toEqual({
+      key: 'retireCatalogAgent',
+      params: { name: 'eu_regulation_analyst' },
+    });
+    expect(matchRoute('GET', '/settings/dynamic-agents/x')).toBeNull();
+    expect(matchRoute('POST', '/settings/dynamic-agents/x')).toBeNull();
+  });
+});
+describe('validatePutCatalogAgent', () => {
+  const promote = {
+    description: 'EU regulation analyst',
+    prompt: 'Analyse EU regulation.',
+    tools: ['tavily_search'],
+    source: { workflowId: 'wf-1', agentName: 'eu_analyst', planVersion: 2 },
+  };
+  it('rejects a bad catalog name', () => {
+    const result = validatePutCatalogAgent('Bad-Name', promote);
+    expect(result.ok).toBe(false);
+  });
+  it('requires a prompt', () => {
+    const { prompt: _prompt, ...rest } = promote;
+    const result = validatePutCatalogAgent('eu_analyst', rest);
+    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/prompt/) });
+  });
+  it('requires a source for promotion', () => {
+    const { source: _source, ...rest } = promote;
+    const result = validatePutCatalogAgent('eu_analyst', rest);
+    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/source/) });
+  });
+  it('rejects a source naming both planVersion and runId', () => {
+    const result = validatePutCatalogAgent('eu_analyst', {
+      ...promote,
+      source: { ...promote.source, runId: 'run-1' },
+    });
+    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/exactly one/) });
+  });
+  it('rejects status without baseVersion', () => {
+    const result = validatePutCatalogAgent('eu_analyst', { ...promote, status: 'active' });
+    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/baseVersion/) });
+  });
+  it('rejects more than 16 tools', () => {
+    const result = validatePutCatalogAgent('eu_analyst', {
+      ...promote,
+      tools: Array.from({ length: 17 }, (_, i) => `tool_${i}`),
+    });
+    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/tools/) });
+  });
+  it('accepts a valid promotion', () => {
+    expect(validatePutCatalogAgent('eu_analyst', promote)).toEqual({
+      ok: true,
+      value: {
+        description: 'EU regulation analyst',
+        prompt: 'Analyse EU regulation.',
+        tools: ['tavily_search'],
+        restore: false,
+        source: { workflowId: 'wf-1', agentName: 'eu_analyst', planVersion: 2 },
+      },
+    });
+    expect(
+      validatePutCatalogAgent('eu_analyst', {
+        prompt: 'p',
+        source: { workflowId: 'wf-1', agentName: 'eu_analyst', runId: 'run-1' },
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        prompt: 'p',
+        restore: false,
+        source: { workflowId: 'wf-1', agentName: 'eu_analyst', runId: 'run-1' },
+      },
+    });
+  });
+  it('accepts a valid edit without a source', () => {
+    expect(
+      validatePutCatalogAgent('eu_analyst', {
+        prompt: 'Sharper brief.',
+        model: '  model-a  ',
+        baseVersion: 3,
+      }),
+    ).toEqual({
+      ok: true,
+      value: { prompt: 'Sharper brief.', model: 'model-a', baseVersion: 3, restore: false },
+    });
+  });
+  it('accepts a valid restore', () => {
+    expect(
+      validatePutCatalogAgent('eu_analyst', {
+        prompt: 'p',
+        baseVersion: 4,
+        status: 'active',
+      }),
+    ).toEqual({ ok: true, value: { prompt: 'p', baseVersion: 4, restore: true } });
+    expect(
+      validatePutCatalogAgent('eu_analyst', { prompt: 'p', baseVersion: 4, status: 'retired' }).ok,
+    ).toBe(false);
   });
 });
 

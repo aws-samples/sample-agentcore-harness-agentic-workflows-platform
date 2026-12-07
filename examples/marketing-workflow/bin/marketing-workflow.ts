@@ -102,4 +102,14 @@ new MarketingWorkflowStack(app, stackName, {
     ? { alarmEmail: app.node.tryGetContext('alarmEmail') as string }
     : {}),
   ...(destroyOnRemove ? { removalPolicy: RemovalPolicy.DESTROY } : {}),
+  // Optional: -c workloadFile=<path> deploys an alternative agent manifest
+  // (same agent names, different prompts) instead of workload.yaml.
+  ...((app.node.tryGetContext('workloadFile') as string | undefined)
+    ? { workloadFile: app.node.tryGetContext('workloadFile') as string }
+    : {}),
+  // Optional: -c workloadName=<name> for a second stack in the same account
+  // (the CloudWatch dashboard name derives from it and is account-global).
+  ...((app.node.tryGetContext('workloadName') as string | undefined)
+    ? { workloadName: app.node.tryGetContext('workloadName') as string }
+    : {}),
 });

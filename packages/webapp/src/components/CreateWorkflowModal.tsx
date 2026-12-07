@@ -135,7 +135,8 @@ export default function CreateWorkflowModal({ visible, onDismiss }: CreateWorkfl
               {
                 value: 'replan-each-run',
                 label: 'Replan each run',
-                description: 'The planner re-plans at every execution.',
+                description:
+                  'The planner replans at every run, starting from the plan you save.',
               },
             ]}
           />

@@ -2,7 +2,9 @@
  * PrepareRun — first interpreter state.
  *
  * Loads the workflow + plan version from DynamoDB, validates the plan,
- * computes execution waves, and seeds the run + task records. Idempotent:
+ * computes execution waves, and seeds the run + task records. In
+ * replan-each-run mode the planner writes the run's plan, starting from the
+ * workflow's latest saved plan (D-36). Idempotent:
  * runId derives from the Step Functions execution name, and the run record is
  * written with a conditional put so Lambda retries never double-seed.
  */
@@ -15,16 +17,19 @@ import { randomUUID } from 'node:crypto';
 import {
   REPORT_TASK_ID,
   computeWaves,
+  diffDynamicAgents,
   parsePlanDocument,
   tableKeys,
+  type DynamicAgentChange,
   type PlanDocument,
   type TriggerSource,
 } from '@agentic-platform/plan-schema';
 import { ddb, isConditionalCheckFailed, nowIso, requireEnv } from './lib/common';
-import { generatePlan } from './lib/planner-client';
+import { generatePlan, type StartingPlan } from './lib/planner-client';
 import {
   loadAgentConfig,
   loadDeployedWorkerCatalog,
+  loadDynamicPlanningContext,
   loadEffectiveModelCatalog,
   resolveModelInvocation,
 } from './lib/runtime-config';
@@ -68,11 +73,18 @@ export async function handler(event: PrepareRunEvent): Promise<PrepareRunResult>
   let plan: PlanDocument;
   let planVersion: number;
   let replanned = false;
+  // Replan provenance for the run record (D-36); unset on static runs.
+  let replanRecord: {
+    startingPlanVersion?: number;
+    plannerAttempts?: number;
+    dynamicAgentChanges?: DynamicAgentChange[];
+  } = {};
 
   const plannerArn = process.env.PLANNER_HARNESS_ARN;
   if (meta.Item.planMode === 'replan-each-run' && plannerArn) {
-    // Re-plan at execution time; the fresh plan becomes this run's
-    // plan-of-record, recorded on the run record itself.
+    // Re-plan at execution time, starting from the latest saved plan
+    // (D-36); the result becomes this run's plan-of-record, recorded on the
+    // run record itself.
     const workerMap = JSON.parse(process.env.WORKER_HARNESS_MAP ?? '{}') as Record<
       string,
       string
@@ -83,6 +95,10 @@ export async function handler(event: PrepareRunEvent): Promise<PrepareRunResult>
     const workerCatalog = await loadDeployedWorkerCatalog(tableName);
     const modelCatalog = await loadEffectiveModelCatalog(tableName);
     const plannerConfig = await loadAgentConfig(tableName, 'planner');
+    // Undefined when the deployment has no dynamic_agent harness.
+    const dynamic = await loadDynamicPlanningContext(tableName);
+    planVersion = Number(meta.Item.latestVersion ?? 0);
+    const startingPlan = await loadStartingPlan(tableName, workflowId, planVersion);
     const generated = await generatePlan({
       plannerHarnessArn: plannerArn,
       goal: String(meta.Item.goal ?? ''),
@@ -97,10 +113,20 @@ export async function handler(event: PrepareRunEvent): Promise<PrepareRunResult>
         return model ? { model } : {};
       })(),
       sessionId: `${runId}-replanner`,
+      ...(dynamic ? { dynamic, workflowId } : {}),
+      ...(startingPlan ? { startingPlan } : {}),
     });
     plan = generated.plan;
-    planVersion = Number(meta.Item.latestVersion ?? 0);
     replanned = true;
+    replanRecord = {
+      plannerAttempts: generated.attempts,
+      ...(startingPlan
+        ? {
+            startingPlanVersion: startingPlan.version,
+            dynamicAgentChanges: diffDynamicAgents(startingPlan.plan, plan),
+          }
+        : {}),
+    };
   } else {
     planVersion = event.input?.planVersion ?? Number(meta.Item.latestVersion);
     if (!Number.isInteger(planVersion) || planVersion < 1) {
@@ -156,6 +182,7 @@ export async function handler(event: PrepareRunEvent): Promise<PrepareRunResult>
           goal: plan.goal,
           plan,
           replanned,
+          ...replanRecord,
           failurePolicy,
           maxAttempts,
           attempts: 1,
@@ -187,6 +214,11 @@ export async function handler(event: PrepareRunEvent): Promise<PrepareRunResult>
         status: 'running',
         trigger,
         startedAt,
+        // Lets the runs list label a replanned run's plan (R-2).
+        ...(replanned ? { replanned } : {}),
+        ...(replanRecord.startingPlanVersion
+          ? { startingPlanVersion: replanRecord.startingPlanVersion }
+          : {}),
       },
     }),
   );
@@ -213,4 +245,36 @@ export async function handler(event: PrepareRunEvent): Promise<PrepareRunResult>
   }
 
   return { runId, workflowId, planVersion, waves };
+}
+
+/**
+ * The saved plan a replan starts from (D-36): the workflow's latest version
+ * when it exists and still parses. Otherwise the replan starts from the goal
+ * alone, as before D-36, so a missing or legacy-invalid version never fails
+ * the run. Catalog staleness is not checked here: the planner fixes it and
+ * generatePlan validates the result.
+ */
+async function loadStartingPlan(
+  tableName: string,
+  workflowId: string,
+  version: number,
+): Promise<StartingPlan | undefined> {
+  if (!Number.isInteger(version) || version < 1) {
+    return undefined;
+  }
+  const item = await ddb.send(
+    new GetCommand({ TableName: tableName, Key: tableKeys.planVersion(workflowId, version) }),
+  );
+  if (!item.Item?.plan) {
+    console.warn(`replan: plan v${version} of workflow ${workflowId} not found; planning from the goal`);
+    return undefined;
+  }
+  const parsed = parsePlanDocument(item.Item.plan);
+  if (!parsed.ok) {
+    console.warn(
+      `replan: plan v${version} of workflow ${workflowId} is invalid (${parsed.issues.join('; ')}); planning from the goal`,
+    );
+    return undefined;
+  }
+  return { version, plan: parsed.plan };
 }

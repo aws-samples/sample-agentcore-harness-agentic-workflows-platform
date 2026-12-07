@@ -19,3 +19,10 @@ export function requireEnv(name: string): string {
 export function nowIso(): string {
   return new Date().toISOString();
 }
+export function isConditionalCheckFailed(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: string }).name === 'ConditionalCheckFailedException'
+  );
+}
