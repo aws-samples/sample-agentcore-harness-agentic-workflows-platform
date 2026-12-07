@@ -83,6 +83,67 @@ describe('AgenticFoundation', () => {
       }),
     });
   });
+  it('lets only this account\'s CloudWatch alarms publish to the alarm topic (D-38)', () => {
+    const { template } = synth();
+    template.hasResourceProperties('AWS::SNS::TopicPolicy', {
+      PolicyDocument: Match.objectLike({
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Sid: 'AllowCloudWatchAlarmsToPublish',
+            Effect: 'Allow',
+            Principal: { Service: 'cloudwatch.amazonaws.com' },
+            Action: 'sns:Publish',
+            Condition: {
+              StringEquals: { 'aws:SourceAccount': { Ref: 'AWS::AccountId' } },
+              ArnLike: {
+                'aws:SourceArn': {
+                  'Fn::Join': [
+                    '',
+                    [
+                      'arn:',
+                      { Ref: 'AWS::Partition' },
+                      ':cloudwatch:',
+                      { Ref: 'AWS::Region' },
+                      ':',
+                      { Ref: 'AWS::AccountId' },
+                      ':alarm:*',
+                    ],
+                  ],
+                },
+              },
+            },
+          }),
+        ]),
+      }),
+    });
+  });
+  it('names the interpreter log group under /aws/vendedlogs/states/ and follows the removal policy (D-38)', () => {
+    const { template } = synth();
+    const groups = template.findResources('AWS::Logs::LogGroup');
+    const [interpreter] = Object.entries(groups).filter(([id]) =>
+      id.includes('InterpreterLogs'),
+    );
+    expect(interpreter).toBeDefined();
+    const [, group] = interpreter!;
+    expect(group.DeletionPolicy).toBe('Delete');
+    const name = JSON.stringify(group.Properties.LogGroupName);
+    expect(name).toContain('/aws/vendedlogs/states/TestStack-');
+    expect(name).toContain('-interpreter-');
+    expect(name).toContain('AWS::StackId');
+  });
+  it('retains the interpreter log group by default', () => {
+    const stack = new Stack(new App(), 'RetainStack');
+    new AgenticFoundation(stack, 'Workload', {
+      workloadName: 'w',
+      defaultModelId: MODEL_ID,
+      agents: [{ name: 'report_generator', instructions: 'x' }],
+    });
+    const groups = Template.fromStack(stack).findResources('AWS::Logs::LogGroup');
+    const interpreter = Object.entries(groups).find(([id]) =>
+      id.includes('InterpreterLogs'),
+    );
+    expect(interpreter?.[1].DeletionPolicy).toBe('Retain');
+  });
   it('restricts the scheduler role to starting the interpreter only', () => {
     const { template } = synth();
     template.hasResourceProperties('AWS::IAM::Role', {

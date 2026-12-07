@@ -27,7 +27,7 @@
  */
 import * as path from 'node:path';
 import { existsSync } from 'node:fs';
-import { Duration } from 'aws-cdk-lib';
+import { Duration, Fn, Names, RemovalPolicy, Stack } from 'aws-cdk-lib';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
@@ -81,6 +81,8 @@ export interface AgenticWorkflowProps {
   readonly handlerTimeout?: Duration;
   /** X-Ray tracing on the state machine. Default: true. */
   readonly tracingEnabled?: boolean;
+  /** Removal policy of the interpreter log group. Default: RETAIN. */
+  readonly removalPolicy?: RemovalPolicy;
 }
 
 export class AgenticWorkflow extends Construct {
@@ -433,15 +435,27 @@ export class AgenticWorkflow extends Construct {
       .next(evaluateHealth)
       .next(routeAfterWaves);
 
+    // Named under /aws/vendedlogs/ so Step Functions does not add it to the
+    // account's 5,120-character CloudWatch Logs resource policy (one entry
+    // per workload stack would eventually fail state machine updates). The
+    // stack GUID suffix keeps the name free after a retained group outlives
+    // a destroyed stack (D-38).
+    const stackGuid = Fn.select(2, Fn.split('/', Stack.of(this).stackId));
+    const interpreterLogs = new logs.LogGroup(this, 'InterpreterLogs', {
+      logGroupName: `/aws/vendedlogs/states/${Names.uniqueResourceName(this, {
+        maxLength: 200,
+        separator: '-',
+      })}-interpreter-${stackGuid}`,
+      retention: logs.RetentionDays.THREE_MONTHS,
+      removalPolicy: props.removalPolicy ?? RemovalPolicy.RETAIN,
+    });
     this.stateMachine = new sfn.StateMachine(this, 'Interpreter', {
       definitionBody: sfn.DefinitionBody.fromChainable(definition),
       tracingEnabled: props.tracingEnabled ?? true,
       // ALL execution events for the audit trail (WA SEC-L3), but no
       // execution data, so task outputs and report text never reach logs.
       logs: {
-        destination: new logs.LogGroup(this, 'InterpreterLogs', {
-          retention: logs.RetentionDays.THREE_MONTHS,
-        }),
+        destination: interpreterLogs,
         level: sfn.LogLevel.ALL,
         includeExecutionData: false,
       },

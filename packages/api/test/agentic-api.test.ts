@@ -59,6 +59,12 @@ describe('AgenticApi', () => {
     template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
       AccessLogSettings: Match.objectLike({ DestinationArn: Match.anyValue() }),
     });
+    // Follows the foundation's removal policy (DESTROY in this synth).
+    const accessLogs = Object.entries(
+      template.findResources('AWS::Logs::LogGroup'),
+    ).filter(([id]) => id.startsWith('ApiHttpAccessLogs'));
+    expect(accessLogs).toHaveLength(1);
+    expect(accessLogs[0]![1].DeletionPolicy).toBe('Delete');
   });
   it('scopes the router to the narrow runtime surface', () => {
     const { template } = synth();

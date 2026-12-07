@@ -288,6 +288,7 @@ export class AgenticApi extends Construct {
     // metadata only: headers and tokens are never logged.
     const accessLogs = new logs.LogGroup(this, 'HttpAccessLogs', {
       retention: logs.RetentionDays.THREE_MONTHS,
+      removalPolicy: foundation.removalPolicy,
     });
     (this.httpApi.defaultStage!.node.defaultChild as apigwv2.CfnStage).accessLogSettings = {
       destinationArn: accessLogs.logGroupArn,
