@@ -385,8 +385,14 @@ async function phaseReplan(browser) {
     await shot(page, 'workflow-before-edit');
 
     const target = savedAgents.find((a) => a.name === process.env.EDIT_AGENT) ?? savedAgents[0];
-    const marker = `R1-EDIT ${new Date().toISOString().slice(0, 16)}: open with a one-sentence summary.`;
-    const editedPrompt = `${target.prompt}\n${marker}`;
+    // No date in the marker: the planner removes absolute dates from prompts
+    // (D-22), which would count as a change. Earlier markers are replaced.
+    const marker = `R1-EDIT ${Math.random().toString(36).slice(2, 8)}: open with a one-sentence summary.`;
+    const basePrompt = target.prompt
+      .split('\n')
+      .filter((line) => !line.startsWith('R1-EDIT'))
+      .join('\n');
+    const editedPrompt = `${basePrompt}\n${marker}`;
     ids.editedAgent = target.name;
     await page.getByRole('button', { name: 'Edit plan' }).click();
     const { header, region } = await expandSection(page, target.name);
