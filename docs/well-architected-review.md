@@ -162,7 +162,7 @@ architecture posture.
 | Token storage | `webapp/auth.ts` | `sessionStorage` (not `localStorage`); expiry enforced client-side; no refresh-token persistence |
 | Streaming chat endpoint is never public | `AgenticApi` chat-stream Function URL + `chat-stream.ts` | URL auth is `AWS_IAM`; only the SPA's CloudFront distribution may invoke it (OAC SigV4, resource policy scoped to that distribution ARN — a NONE-auth first cut was stripped by account guardrails within minutes, D-30); the handler independently verifies the Cognito id token (`aws-jwt-verify`, pool + client id) before any AWS call; function role is read-only plus invoke on the single `report_chat` harness — saves go through the authorizer-guarded router |
 | Report edits are reviewed, versioned, and scoped | `report-chat.ts`, `report-sections.ts`, `PUT /runs/{id}/report` | Every proposal is validated against the current report and applied only on an explicit owner/admin save; each save is a new `report.v<n>.md` (the generated original is immutable) with `savedBy`, and a stale `baseVersion` is rejected with 409; no unfenced-prose inference of edits (removed after it absorbed chat text into a saved report, D-31) |
-| Repo hygiene | git | No hardcoded credentials in tracked files (pattern scan); `cdk.out` untracked |
+| Repo hygiene | git | No hardcoded credentials in tracked files (pattern scan); `cdk.out` untracked. Scanner findings accepted rather than fixed are listed under [Accepted scanner findings](#accepted-scanner-findings) |
 | Scoped model invocation | harness execution roles | Three statements replace `*`; cross-region legs only through the account's inference profiles; exact ARNs and the condition pinned in tests; live-verified (D-38) |
 | IaC rule checks | `examples/marketing-workflow` synth | cdk-nag `AwsSolutionsChecks`, 0 non-compliant; path-scoped suppressions with reasons; `nag.test.ts` gate |
 
@@ -279,6 +279,27 @@ artifacts bucket/table are not configured in-repo; and neither the
 artifacts bucket nor the CloudFront distribution writes access logs, since
 both need a dedicated log bucket (cdk-nag S1 and CFR3 are suppressed
 against this item). Decide the audit posture before production.
+
+### Accepted scanner findings
+
+Findings that scanners report and that are accepted rather than fixed, with
+the reason. ProtoShield's IAM least-privilege check (v0.18.0) is AI-driven
+and has no suppression mechanism, so it reports these on every scan; its
+severity for the same grant can differ between runs. Each grant also carries
+a cdk-nag `AwsSolutions-IAM5` suppression with the same reason
+(`examples/marketing-workflow/lib/nag-suppressions.ts`) and a justification
+comment at the grant.
+
+| Finding | Scanner and severity | Where | Why accepted | Revisit when |
+|---|---|---|---|---|
+| `xray:PutTraceSegments`, `PutTelemetryRecords`, `GetSamplingRules`, `GetSamplingTargets` on `*` | ProtoShield IAM least privilege, HIGH | Harness execution roles (`harness-agent.ts`) | No resource type exists for these actions, so `*` is the only valid resource. The only condition key, `logs:LogGeneratingResourceArns`, applies to Transaction Search span delivery, not this path. The grant writes telemetry and reads sampling rules; the worst case is junk traces, not data access. Removing it means losing tracing. | X-Ray adds resource-level permissions, or the platform moves to Transaction Search |
+| `bedrock:ListFoundationModels` and `ListInferenceProfiles` on `*` | ProtoShield IAM least privilege, HIGH (MEDIUM in an earlier run) | API router (`agentic-api.ts`) | Read-only lists used to verify model ids when an admin edits the model catalog (D-20); they return model and profile names only. `ListFoundationModels` has no resource type. `ListInferenceProfiles` could be narrowed to the account's `inference-profile/*` and `application-inference-profile/*` ARNs in the region; that is a low-value change that has not been live-verified, so it stays on `*` (D-38). | Someone verifies the narrowed `ListInferenceProfiles` grant against D-20 checks on a test stack |
+| `cloudwatch:PutMetricData` on `*` | ProtoShield IAM least privilege, MEDIUM | Harness execution roles | No resource type; conditioned to the `bedrock-agentcore` namespace | — |
+| `bedrock-agentcore:ListMemories` on `*` | ProtoShield IAM least privilege, MEDIUM | Memory janitor | List action with no resource type | — |
+| Browser and code-interpreter session actions on `*` | ProtoShield IAM least privilege, MEDIUM | Harnesses with those tools | The service generates session ids, so there is no ARN to scope to in advance | — |
+| `bedrock:InvokeModel*` on `foundation-model/*` | ProtoShield IAM least privilege, MEDIUM | Harness execution roles | Models are chosen at runtime (catalog overrides, per-task overrides, planner-defined agents); see SEC-L1 and D-38 | — |
+| `kms:GenerateDataKey*` | ProtoShield IAM least privilege, MEDIUM | Config-seeding custom resources (`agentic-foundation.ts`) | Scoped to the workload's own key. It mirrors CDK's `grantWriteData` for a table encrypted with a customer-managed key, which uses the same wildcard | — |
+| Per-file license headers missing | ProtoShield license headers, HIGH | All source files | The repository is MIT-0 and licensed by the root `LICENSE` file (D-38) | — |
 
 ### Security fix priority
 
