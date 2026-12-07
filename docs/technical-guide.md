@@ -12,7 +12,7 @@ Contents:
 - [Dynamic agents](#dynamic-agents)
 - [Runtime configuration (Settings)](#runtime-configuration-settings)
 - [Edit or add workers](#edit-or-add-workers)
-- [Add a tool](#add-a-tool)
+- [Add a tool](#add-a-tool): Lambda functions, MCP servers, and managed knowledge bases
 - [Building your own workload](#building-your-own-workload)
 - [Repository layout](#repository-layout)
 - [Cost tagging and observability](#cost-tagging-and-observability)
@@ -146,10 +146,113 @@ Workers are entries in `examples/marketing-workflow/workload.yaml`. If the gap i
 
 ## Add a tool
 
-Two paths, neither touches platform construct code:
+Every tool an agent can call is a **target** on the workload's AgentCore Gateway. Three target types fit this platform, and none of them touches platform construct code:
 
-- **Provider hosts an MCP server** → federate it with `GatewayMcpServerTarget` (endpoint + API-key credential provider, no Lambda). This is how Tavily's tools arrive.
-- **Everything else** → drop an executor into `packages/tools/` (TypeScript, `createToolHandler`) or `tools-py/` (Python, stdlib-only) and register it with `GatewayToolTarget` in the workload stack — one Lambda per tool, its role scoped to exactly its own secret. Then grant it to workers via their `allowedTools` in `workload.yaml`.
+| You have | Target type | Construct in this repo | Example |
+|---|---|---|---|
+| Your own tool code | Lambda function target | `GatewayToolTarget` | `news_search`, `social_search` (TypeScript), `currency_rates` (Python) |
+| A provider's hosted MCP server, or your own MCP server | MCP server target | `GatewayMcpServerTarget` (API key or no auth) or the `Gateway.addMcpServerTarget` L2 | Tavily |
+| An Amazon Bedrock managed knowledge base | Connector target (`bedrock-knowledge-bases`) | None yet: use the `CfnGatewayTarget` L1 | Not in the reference workload |
+
+The gateway turns each target's tools into MCP tools named `<target-name>___<tool-name>`. The platform refers to tools by the bare `<tool-name>`.
+
+### Steps for any new tool
+
+1. **Add the target** to the workload stack (`examples/marketing-workflow/lib/marketing-workflow-stack.ts`), using one of the three subsections below.
+2. **Grant it to agents** in `workload.yaml`: add the tool name to the `allowedTools` of each worker that should use it, and to `dynamic_agent`'s list if dynamic agents may use it. The worker catalog, planner input, plan validation, Settings badges and plan editor all derive from these lists, so nothing else needs editing.
+3. **Record the Cedar scope** on the target (`cedarScope`: the agent names allowed to call it, including `dynamic_agent`). Cedar is not enforced yet (D-07), so this is recorded intent.
+4. **Update the stack test.** `marketing-workflow-stack.test.ts` asserts an exact `AWS::BedrockAgentCore::GatewayTarget` count. The stack-wide D-10 guard must keep passing: a target adds gateway and tool permissions, never control-plane ones.
+5. **Build, test and deploy**: `npm run build`, `npm test`, then `cdk deploy` with your usual context.
+
+**Every harness on a gateway can reach every tool on it.** Harness `allowedTools` must stay `['*']` (D-24), so the per-agent lists in `workload.yaml` steer the planner and validation but are not a runtime filter. Put a tool that only some agents should ever reach (for example, a knowledge base of restricted documents) on its own gateway, and attach that gateway only to those harnesses.
+
+### Lambda function target (your own code)
+
+Use this for tools you write. The gateway invokes the function directly for each tool call.
+
+- **Write the handler** in `packages/tools/` (TypeScript, `createToolHandler`) or `tools-py/` (Python, stdlib plus boto3, no bundling). The Lambda `event` is the tool's input arguments. The `context` carries gateway metadata, including `bedrockAgentCoreToolName` in the form `<target>___<tool>`; strip the prefix if one function serves several tools. Return valid JSON, and return a meaningful error message rather than throwing, so the agent can recover. Set the function timeout above the tool's own fetch timeouts.
+- **Write the tool schema**: `name`, `description`, and an object-type `inputSchema` (optional `outputSchema`). Inline it, as this repo does (`TOOL_DEFINITIONS` for TypeScript, a `.schema.json` beside each Python handler), or store it in S3. The description is all the model sees of the tool, so state what it does and when to use it.
+- **Register it** with `GatewayToolTarget` (one Lambda per tool). The gateway's service role needs `lambda:InvokeFunction` on the function; the L2 target grants it. If the tool needs an API key, give the function's role `secretsmanager:GetSecretValue` on exactly that secret, as the stack does for `news_search`, and read the secret at call time so rotation needs no redeploy.
+- **Private resources**: put the function in a VPC to reach private endpoints; the gateway still invokes it the same way.
+
+Reference: [AWS Lambda function targets](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-add-target-lambda.html), [Set up permissions for AgentCore Gateway](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-prerequisites-permissions.html).
+
+### MCP server target (third-party or self-hosted MCP)
+
+Use this when the provider already runs an MCP server, so no Lambda sits in between. Tavily is connected this way.
+
+- **Requirements.** The server must offer tool capabilities (prompts and resources are optional), and speak a supported MCP protocol version: 2026-07-28, 2025-11-25, 2025-06-18 or 2025-03-26. Give the gateway the encoded HTTPS endpoint URL.
+- **Authentication** (outbound, from the gateway to the server). The gateway holds the credential, so agents and harness roles never see it:
+  - **API key**: an API key credential provider in AgentCore Identity, injected as a header or query parameter. `GatewayMcpServerTarget` supports this; pass the key as `SecretValue.secretsManager(...)`, never a literal. The secret must exist before deploy, because it resolves as a CloudFormation dynamic reference. The gateway reads it at deploy time, so rotating the key needs a redeploy.
+  - **OAuth**: client credentials (two-legged), authorization code (three-legged), or on-behalf-of token exchange, configured as an OAuth2 credential provider in AgentCore Identity. Use the `Gateway.addMcpServerTarget` L2 with `GatewayCredentialProvider.fromOauthIdentity(...)`. Prefer client credentials here: workflow runs are unattended and often scheduled, so there is no signed-in user to complete a three-legged consent at run time.
+  - **IAM (SigV4)**: the gateway signs requests with its service role. This works only when the server sits behind a service that verifies SigV4: AgentCore Runtime, another AgentCore Gateway, Amazon API Gateway, or a Lambda function URL. It is the natural choice for an MCP server you host yourself.
+  - **No authorization**: supported, not recommended.
+- **Tool discovery.** In the default listing mode the gateway calls `tools/list` (and the prompt and resource lists) when the target is created or updated, and caches the result. When the provider adds, removes or changes tools, call `SynchronizeGatewayTargets` (or redeploy), otherwise agents keep seeing the old list. `DYNAMIC` listing mode fetches capabilities per request instead, but does not work with semantic search or three-legged OAuth.
+- **Extra tools are inert.** A provider's server may expose more tools than you need (Tavily also serves `tavily_crawl` and others). They sit on the gateway, but the planner offers an agent only the tools its `workload.yaml` entry lists. Remember that dynamic agents, whose harness reaches everything, are steered only by their prompt.
+- **Third-party terms.** Calls go to the provider with your credentials and carry the agent's query text. Review the provider's terms and data handling, as the README notes for the bundled providers.
+
+Reference: [MCP servers targets](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-target-MCPservers.html), [Set up outbound authorization for your gateway](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-outbound-auth.html).
+
+### Amazon Bedrock managed knowledge base (connector target)
+
+Use this to let agents search documents you have ingested into an **Amazon Bedrock managed knowledge base** (Bedrock runs the vector store, ingestion and retrieval). AgentCore Gateway has a built-in connector for it, so there is no retrieval code to write.
+
+> **Not yet built or verified in this repository.** The reference workload does not include a knowledge base, and the steps below follow the AWS documentation, not a tested deployment. Check them on a test stack first.
+
+- **Prerequisites.** A managed knowledge base and its ID, in the same Region as the gateway. Managed knowledge bases are available in a subset of Regions, including ap-southeast-2; see [Supported AWS Regions](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-regions.html). The connector supports only managed knowledge bases. For a knowledge base on your own vector store (OpenSearch, S3 Vectors, Aurora and so on), write a Lambda function target that calls the Bedrock Agent Runtime `Retrieve` API instead.
+- **Tools it exposes.** Two, each enabled by its own configuration entry:
+  - `Retrieve`: one hybrid search returning the most relevant passages with source references. By default the agent can set only the query (`retrievalQuery.text`). Start with this one.
+  - `AgenticRetrieveStream`: plans and runs several retrieval steps, then returns results and, by default, a synthesized answer with citations (set `generateResponse: false` to return results only and let the agent write the answer). It runs its own model loop, so it is slower and costs more than `Retrieve`.
+- **Add the target.** There is no L2 helper for connector targets in `aws-cdk-lib` yet, so use the L1. Authentication must be the gateway's IAM role (`GATEWAY_IAM_ROLE`):
+
+  ```ts
+  new agentcore.CfnGatewayTarget(this, 'PolicyKb', {
+    gatewayIdentifier: gateway.gatewayId,
+    name: 'policy-kb', // tools become policy-kb___Retrieve, policy-kb___AgenticRetrieveStream
+    credentialProviderConfigurations: [{ credentialProviderType: 'GATEWAY_IAM_ROLE' }],
+    targetConfiguration: {
+      mcp: {
+        connector: {
+          source: { connectorId: 'bedrock-knowledge-bases' },
+          configurations: [
+            { name: 'Retrieve', parameterValues: { knowledgeBaseId: kbId } },
+            {
+              name: 'AgenticRetrieveStream',
+              parameterValues: {
+                retrievers: [{ configuration: { knowledgeBase: { knowledgeBaseId: kbId } } }],
+                agenticRetrieveConfiguration: { maxAgentIteration: 5 },
+                generateResponse: false,
+              },
+            },
+          ],
+        },
+      },
+    },
+  });
+  ```
+
+  Omit the `AgenticRetrieveStream` entry if you only want `Retrieve`. After creation the gateway validates the binding (including a `GetKnowledgeBase` call) and the target becomes `READY`; a `FAILED` status carries the reason.
+- **Permissions on the gateway's service role.** `bedrock:GetKnowledgeBase` and `bedrock:Retrieve` on the knowledge base ARN, plus `bedrock:AgenticRetrieveStream` on `*` if you enable that tool (the action has no resource-level scoping). Include `GetKnowledgeBase` either way. Callers need no extra permission: harnesses already invoke the gateway.
+
+  ```ts
+  const kbArn = this.formatArn({ service: 'bedrock', resource: 'knowledge-base', resourceName: kbId });
+  gateway.role.addToPrincipalPolicy(new iam.PolicyStatement({
+    actions: ['bedrock:GetKnowledgeBase', 'bedrock:Retrieve'],
+    resources: [kbArn],
+  }));
+  // Only if the AgenticRetrieveStream configuration is enabled:
+  gateway.role.addToPrincipalPolicy(new iam.PolicyStatement({
+    actions: ['bedrock:AgenticRetrieveStream'],
+    resources: ['*'],
+  }));
+  ```
+
+  The `*` grant will also need a cdk-nag `AwsSolutions-IAM5` suppression with this reason, in the same path-scoped style as the existing ones (D-38).
+- **What the agent can set.** The administrator fixes the knowledge base ID and retrieval settings in `parameterValues`. To let the agent set more, such as `numberOfResults` or a metadata `filter`, expose those fields with `parameterOverrides`. Anything you expose, the model can set to any value.
+- **Per-user access control is not available here.** The gateway does not fill the knowledge base's `userContext` from the caller's identity, and workflow tasks run as the harness, not as a person. Treat everything in the knowledge base as readable by every agent on that gateway, and use a separate gateway (see [Steps for any new tool](#steps-for-any-new-tool)) for restricted content.
+- **Grant it in `workload.yaml`** as `Retrieve` (and `AgenticRetrieveStream`). Two open points to check on your test stack: that the platform's tool-name handling resolves these names correctly, and what happens if two knowledge base targets on one gateway both expose a `Retrieve` tool. Until that is checked, use one knowledge base target per gateway.
+
+Reference: [Amazon Bedrock Managed Knowledge Bases as Connector Target](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-target-connector-managed-kb.html), [Define the gateway target configuration](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-add-target-api-target-config.html), [Connect to your knowledge base through AgentCore Gateway](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-gateway-target.html).
 
 ## Building your own workload
 

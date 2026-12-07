@@ -159,7 +159,7 @@ If you deployed with `-c removalPolicy=destroy`, this removes everything, includ
 | See the web app end to end with screenshots | [`docs/webapp.md`](docs/webapp.md) |
 | Let the planner define its own specialist agents, and reuse the good ones | [technical guide: dynamic agents](docs/technical-guide.md#dynamic-agents) |
 | Add or edit an agent | [`docs/new-agent-in-a-day.md`](docs/new-agent-in-a-day.md) and the [technical guide](docs/technical-guide.md#edit-or-add-workers) |
-| Add a tool, or build my own workload | [technical guide](docs/technical-guide.md#add-a-tool) |
+| Add a tool: my own Lambda, a provider's MCP server, or a Bedrock managed knowledge base; or build my own workload | [technical guide](docs/technical-guide.md#add-a-tool) |
 | Use Python for agents, tools, and backend APIs | [`docs/python-developers.md`](docs/python-developers.md) |
 | Assess production readiness (security, DR, cost controls) | [`docs/well-architected-review.md`](docs/well-architected-review.md) |
 | See why things are built this way (live-verified service behaviors) | [`docs/decisions.md`](docs/decisions.md) |
