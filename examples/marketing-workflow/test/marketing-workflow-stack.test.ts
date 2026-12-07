@@ -77,14 +77,21 @@ describe('MarketingWorkflowStack', () => {
       }),
     });
     // OAC on a Lambda URL needs BOTH InvokeFunctionUrl and InvokeFunction for
-    // the distribution principal (AWS docs; CDK adds only the first) — and
-    // nothing anonymous.
-    const cfPermissions = Object.values(template.findResources('AWS::Lambda::Permission'))
-      .map((p) => (p as { Properties: { Principal: string; Action: string } }).Properties)
-      .filter((p) => p.Principal === 'cloudfront.amazonaws.com')
-      .map((p) => p.Action)
-      .sort();
+    // the distribution principal (AWS docs; aws-cdk-lib >= 2.278 adds both,
+    // with InvokeFunction limited to calls via the URL) — and nothing
+    // anonymous.
+    const cfPermissionProps = Object.values(template.findResources('AWS::Lambda::Permission'))
+      .map(
+        (p) =>
+          (p as {
+            Properties: { Principal: string; Action: string; InvokedViaFunctionUrl?: boolean };
+          }).Properties,
+      )
+      .filter((p) => p.Principal === 'cloudfront.amazonaws.com');
+    const cfPermissions = cfPermissionProps.map((p) => p.Action).sort();
     expect(cfPermissions).toEqual(['lambda:InvokeFunction', 'lambda:InvokeFunctionUrl']);
+    const invokeFunction = cfPermissionProps.find((p) => p.Action === 'lambda:InvokeFunction');
+    expect(invokeFunction?.InvokedViaFunctionUrl).toBe(true);
     const permissions = JSON.stringify(template.findResources('AWS::Lambda::Permission'));
     expect(permissions).not.toContain('"FunctionUrlAuthType":"NONE"');
     template.hasResourceProperties('AWS::Lambda::Url', { AuthType: 'AWS_IAM' });

@@ -42,7 +42,7 @@ Plans are data, not infrastructure: agents are YAML entries, tools are gateway t
 
 ### Prerequisites
 
-- Node.js >= 20 and npm
+- Node.js >= 22.12 and npm
 - AWS credentials for the target account, and the CDK bootstrapped in your target region (`npx cdk bootstrap`)
 - **Amazon Bedrock AgentCore** available in your target region — check [AgentCore region availability](https://docs.aws.amazon.com/general/latest/gr/bedrock_agentcore.html)
 - Amazon Bedrock **model access** enabled in that region, and the inference profile ID you intend to use. The platform never guesses a model — you pass it explicitly:

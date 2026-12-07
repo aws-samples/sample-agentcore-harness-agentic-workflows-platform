@@ -9,14 +9,14 @@
     "examples/*"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "build": "npm run build -w @agentic-platform/plan-schema && npm run build -w @agentic-platform/constructs && npm run build -w @agentic-platform/tools && npm run build -w @agentic-platform/api && npm run build -w @agentic-platform/webapp && npm run build -w @agentic-platform/example-marketing-workflow && npm run build -w @agentic-platform/example-second-workload",
     "test": "npm run build && npm run test -w @agentic-platform/plan-schema && npm run test -w @agentic-platform/constructs && npm run test -w @agentic-platform/tools && npm run test -w @agentic-platform/api && npm run test -w @agentic-platform/example-marketing-workflow && npm run test -w @agentic-platform/example-second-workload"
   },
   "devDependencies": {
-    "aws-cdk": "^2.1139.0",
+    "aws-cdk": "^2.1149.0",
     "playwright": "^1.62.1"
   }
 }
