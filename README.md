@@ -17,9 +17,9 @@ Built entirely from configuration over AWS CDK constructs: Amazon Bedrock AgentC
 | Layer | What it does |
 |---|---|
 | Foundation CDK library | Typed, secure-by-default constructs that provision everything an agentic workload needs: agents, workflow engine, storage, scheduling, observability |
-| Planner-driven workflows | A goal becomes a structured task graph; one shared Step Functions state machine executes any plan with parallel fan-out, failure containment, and a final report step |
-| Workflow web app | Sign in, create workflows from goals, review and edit plans, manage schedules, watch runs, browse artifacts, tune agents at runtime — and ask the finished report questions or have it revised, with every edit reviewed section by section before it is saved as a new version |
-| Reference workload | A complete marketing-intelligence agent team for a fictional wine & beverages company — ten agents defined in one YAML file (`examples/marketing-workflow`) |
+| Planner-driven workflows | A goal becomes a structured task graph; one shared Step Functions state machine executes any plan with parallel fan-out, failure containment, and a final report step. When no deployed agent fits a step, the planner writes a **dynamic agent** into the plan: a specialist with its own prompt, model and tool list that runs on one shared harness, with nothing deployed |
+| Workflow web app | Sign in, create workflows from goals, review and edit plans, manage schedules, watch runs, browse artifacts, tune agents at runtime, review and promote dynamic agents into a reusable catalog, see which tools every task called — and ask the finished report questions or have it revised, with every edit reviewed section by section before it is saved as a new version |
+| Reference workload | A complete marketing-intelligence agent team for a fictional wine & beverages company — ten agents plus the shared `dynamic_agent` harness, defined in one YAML file (`examples/marketing-workflow`) |
 
 ## Architecture
 
@@ -27,14 +27,16 @@ Built entirely from configuration over AWS CDK constructs: Amazon Bedrock AgentC
 
 ### How a run works
 
-1. A signed-in user submits a goal. The planner harness drafts a task graph.
-2. The user reviews and edits the draft — per task: prompt, worker, allowed tools, and model — then saves it as a versioned workflow.
+1. A signed-in user submits a goal. The planner harness drafts a task graph. For a step no deployed agent covers, it defines a dynamic agent in the plan, either new or based on a deployed agent.
+2. The user reviews and edits the draft — per task: prompt, worker, allowed tools, and model; per dynamic agent: prompt, base agent, model, and tools — then saves it as a versioned workflow.
 3. A run starts via "run now" or a schedule. Both start the same Step Functions state machine.
-4. The interpreter executes the plan in dependency waves; independent tasks fan out in parallel straight to worker harnesses.
+4. The interpreter executes the plan in dependency waves; independent tasks fan out in parallel straight to worker harnesses. Tasks on dynamic agents run on the shared `dynamic_agent` harness, each with its own prompt, model and session.
 5. Workers call tools through the AgentCore Gateway (MCP); API keys stay in Secrets Manager, never visible to agents.
-6. Every task output is persisted to S3 with a task record (status, timing, token usage) in DynamoDB.
+6. Every task output is persisted to S3 with a task record (status, timing, token usage, and the tools the task called) in DynamoDB.
 7. A report harness assembles all task outputs into the final artifact. Failed tasks are recorded, their dependents skipped with a reason, and the report notes the gaps — partial results beat total failure.
 8. Readers can then chat with the report. A dedicated `report_chat` harness answers only from the report and the task outputs behind it; when asked for changes it proposes section-scoped edits that the reader accepts or keeps per section, and each save becomes a new report version — the generated original is never overwritten.
+
+An administrator can promote a dynamic agent from a run or plan into the **dynamic agent catalog**, and later plans reuse it by name. Promotion writes a DynamoDB row; it deploys nothing.
 
 Plans are data, not infrastructure: agents are YAML entries, tools are gateway targets, and a new workload is one CDK construct call. The [technical guide](docs/technical-guide.md) covers how each piece works.
 
@@ -97,6 +99,8 @@ Useful context flags:
 - `-c removalPolicy=destroy` — **recommended for trials**: lets `cdk destroy` remove stateful resources later. Omit for production-like deployments.
 - `-c deepModelId=<id>` — optional but recommended: adds a deep-tier model for the planner and per-task assignment.
 - `-c fastModelId=<id>` — optional: adds a cheap tier to the per-task model menu.
+- `-c workloadFile=<path>` — optional: deploy an alternative agent manifest instead of `workload.yaml`. Keep the same agent names, because the gateway tools' Cedar scopes refer to them.
+- `-c workloadName=<name>` — optional: workload name for tags, the KMS key description and the CloudWatch dashboard (default `marketing-workflow`). Dashboard names are account-global, so a second stack in the same account needs its own value.
 - `-c stackName=<name>` — optional: deploy under a different stack name. Needed when the same account already hosts this stack in another region: CloudFront resources are global and their generated names derive from the stack name, so a second `MarketingWorkflow` fails with "already exists".
 
 The deploy prints the outputs you need — web app URL, user pool id, API URL. List them anytime:
@@ -128,13 +132,15 @@ Open the `WebAppUrl` output, sign in, and create a workflow with a goal like:
 
 Review the drafted plan, save, hit "run now", and watch per-task status, timing, and token usage on the run detail page. The report lands in the artifact browser. Attach a rate/cron schedule to make it recurring.
 
+A goal that needs a specialist the roster lacks, such as *"Assess climate risk to our Barossa vineyards and the sustainability of our packaging for the 2027 release"*, produces a plan with **dynamic agents**. They appear in the plan editor and on the run page, where each task also shows the tools it called; an administrator can promote a good one so later plans reuse it.
+
 Once the report is in, open the chat drawer on the run page and try *"Which sources support the sentiment verdict?"* or *"Halve the executive summary and turn the risks into a table."* Questions are answered from the report and its task outputs only; change requests come back as per-section diffs in the report itself, which you accept or keep one by one and then save as the next version.
 
 Full screenshot walkthrough: [`docs/webapp.md`](docs/webapp.md).
 
 ## What it costs
 
-The stack is serverless, so an idle deployment costs little: the KMS key (about $1/month), CloudWatch dashboard (about $3/month), and cents of storage. The real cost is per run — **Bedrock model tokens** across the planner, the parallel workers, and the report writer, plus any paid tool APIs. Token usage is tracked per task and per run in the app. Scheduled workflows keep running until disabled — check the schedule toggle before walking away from a trial.
+The stack is serverless, so an idle deployment costs little: the KMS key (about $1/month), CloudWatch dashboard (about $3/month), and cents of storage. The real cost is per run — **Bedrock model tokens** across the planner, the parallel workers, and the report writer, plus any paid tool APIs. Token usage is tracked per task and per run in the app, and the input figures include prompt-cache reads and writes. Scheduled workflows keep running until disabled — check the schedule toggle before walking away from a trial.
 
 ## Clean up
 
@@ -151,6 +157,7 @@ If you deployed with `-c removalPolicy=destroy`, this removes everything, includ
 |---|---|
 | Understand the architecture, planner, agent manifest, and tool layer in depth | [`docs/technical-guide.md`](docs/technical-guide.md) |
 | See the web app end to end with screenshots | [`docs/webapp.md`](docs/webapp.md) |
+| Let the planner define its own specialist agents, and reuse the good ones | [technical guide: dynamic agents](docs/technical-guide.md#dynamic-agents) |
 | Add or edit an agent | [`docs/new-agent-in-a-day.md`](docs/new-agent-in-a-day.md) and the [technical guide](docs/technical-guide.md#edit-or-add-workers) |
 | Add a tool, or build my own workload | [technical guide](docs/technical-guide.md#add-a-tool) |
 | Use Python for agents, tools, and backend APIs | [`docs/python-developers.md`](docs/python-developers.md) |
@@ -165,7 +172,8 @@ If you deployed with `-c removalPolicy=destroy`, this removes everything, includ
 - Report edits are section-scoped: the assistant replaces whole sections (or renames a heading), so line-level changes are reviewed as a section diff
 - Plan review is a structured form, not a visual DAG editor
 - Access control: authenticated users plus an `admin` group (no finer-grained RBAC)
-- Per-task `allowedTools` is enforced at validation/prompt level; service-side runtime enforcement is on the roadmap
+- Per-task `allowedTools`, and each dynamic agent's `tools` list, are enforced at validation and prompt level, not at runtime; every task records the tools it actually called, and the run page flags calls outside a dynamic agent's list. Service-side runtime enforcement is on the roadmap
+- `replan-each-run` workflows can create new, unreviewed dynamic agents on every run, and those agents run with every tool on the shared harness. Use static plans where a human must review every prompt
 - For the full list and production-readiness findings, see the [Well-Architected review](docs/well-architected-review.md)
 
 ## Contributing

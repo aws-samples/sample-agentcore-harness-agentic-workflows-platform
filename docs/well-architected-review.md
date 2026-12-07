@@ -123,7 +123,7 @@ section below.
 - **H — Prompt injection.** Workers fetch arbitrary web pages (browser tool) and social content into their context. A hostile page can attempt tool misuse or exfiltration via report content. Current mitigations: minimal harness tool grants, no secrets in agent reach, output is a report reviewed by humans. Missing: Bedrock Guardrails (or equivalent) on worker/report output, an injection-aware fetch policy, and red-team evals.
 - **M — Model invocation logging.** Bedrock invocation logging is not enabled; for audit/compliance in production, enable it (CloudWatch/S3) with the workload CMK — noting prompt content is sensitive.
 - **M — Memory governance.** Cross-session memory is opt-in (post-incident posture) and events expire at 30 days, but there is no PII policy for what workers may store in semantic memory. Document what `brand_intelligence` may retain; keep the opt-in bar high.
-- **L — Human-in-the-loop is a strength.** Plans are reviewed/edited before saving (static mode); keep `replan-each-run` for low-stakes workflows only, since it removes the review gate.
+- **L — Human-in-the-loop is a strength.** Plans are reviewed/edited before saving (static mode); keep `replan-each-run` for low-stakes workflows only, since it removes the review gate: each run may create dynamic agents nobody has reviewed (D-34). Promoting a dynamic agent is the review point for reuse, and the promote dialog shows the tools its run called (D-37).
 - **L — Eval automation.** The report rubric should become a scheduled judge run before production claims about output quality.
 
 ## Security review: detailed findings
