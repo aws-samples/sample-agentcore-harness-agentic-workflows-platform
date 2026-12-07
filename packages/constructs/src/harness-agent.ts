@@ -229,6 +229,11 @@ export class HarnessAgent extends Construct {
     );
     // Accepted limitation (D-38): these X-Ray actions support no
     // resource-level permissions, so '*' is the only valid resource.
+    // PutTraceSegments' only condition key (logs:LogGeneratingResourceArns)
+    // applies to Transaction Search span delivery, not this X-Ray path. The
+    // grant writes telemetry and reads sampling rules; it reaches no data.
+    // Accepted scanner finding: docs/well-architected-review.md, "Accepted
+    // scanner findings".
     role.addToPolicy(
       new iam.PolicyStatement({
         sid: 'RuntimeTracesAndMetrics',

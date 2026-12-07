@@ -137,7 +137,7 @@ export function applyNagSuppressions(stack: Stack): void {
         id: 'AwsSolutions-IAM5',
         appliesTo: ['Resource::*'],
         reason:
-          'X-Ray active tracing (xray:PutTraceSegments/PutTelemetryRecords have no resource-level permissions); on the router also bedrock:ListFoundationModels/ListInferenceProfiles for D-20 model-id verification (list actions, no resource-level support, D-38).',
+          'X-Ray active tracing (xray:PutTraceSegments/PutTelemetryRecords have no resource-level permissions); on the router also bedrock:ListFoundationModels (no resource type) and ListInferenceProfiles (read-only list kept on * rather than narrowed to profile ARNs) for D-20 model-id verification (D-38).',
       },
       {
         id: 'AwsSolutions-IAM5',
