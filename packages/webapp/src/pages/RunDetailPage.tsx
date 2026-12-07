@@ -5,8 +5,10 @@
  * Polls every 5s while running. A replanned run lists the dynamic agents its
  * plan generated (D-34): ones the replan added or changed were not reviewed,
  * so an admin may promote one. The overview says which saved plan the replan
- * started from and what it changed (D-36). Tables wrap rather than scroll so
- * every column fits beside the report assistant drawer.
+ * started from and what it changed (D-36). Each task shows the tools its
+ * session called, flagged when a dynamic or catalog agent went outside its
+ * tools list (D-37). Tables wrap rather than scroll so every column fits
+ * beside the report assistant drawer.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -34,6 +36,7 @@ import Markdown from '../components/Markdown';
 import PromoteDynamicAgentModal from '../components/PromoteDynamicAgentModal';
 import ReportWorkspace from '../components/ReportWorkspace';
 import { RunStatus, TaskStatus } from '../components/status';
+import ToolCallsSummary from '../components/ToolCallsSummary';
 import {
   activeCatalogNames,
   systemWorkerOptions,
@@ -49,6 +52,7 @@ import {
   runPlanLabel,
 } from '../runPlan';
 import { useShell } from '../shell/AppShell';
+import { mergeToolCalls, workerToolsList } from '../toolCalls';
 
 const POLL_MS = 5_000; // deliberate: polling, no WebSocket dependency
 
@@ -225,6 +229,23 @@ export default function RunDetailPage() {
     const kind = workerKind({ dynamicAgents: run.dynamicAgents }, worker, systemNames, catalogNames);
     return kind === 'system' ? worker : `${worker} · ${kind}`;
   };
+  // The tools list a task's tool calls are checked against (none for the
+  // report and system agents).
+  const taskToolsList = (taskId: string) => {
+    const worker = run.taskWorkers?.[taskId];
+    if (!worker || taskId === '__report') return undefined;
+    const kind = workerKind({ dynamicAgents: run.dynamicAgents }, worker, systemNames, catalogNames);
+    return workerToolsList(kind, worker, run.dynamicAgents, settings?.dynamicAgentCatalog);
+  };
+  const agentToolCalls = (agentName: string) => {
+    const taskIds = tasksUsing(agentName);
+    return {
+      taskIds,
+      toolCalls: mergeToolCalls(
+        tasks.filter((task) => taskIds.includes(task.taskId)).map((task) => task.toolCalls),
+      ),
+    };
+  };
 
   const finished = tasks.filter((task) =>
     ['succeeded', 'failed', 'skipped'].includes(task.status),
@@ -385,6 +406,22 @@ export default function RunDetailPage() {
                   : '—',
             },
             {
+              // Retries reuse the task's harness session, so the counts
+              // include every attempt (D-37).
+              id: 'toolCalls',
+              header: 'Tool calls (all attempts)',
+              minWidth: 110,
+              cell: (task) =>
+                task.toolCalls ? (
+                  <ToolCallsSummary
+                    toolCalls={task.toolCalls}
+                    toolsList={taskToolsList(task.taskId)}
+                  />
+                ) : (
+                  '—'
+                ),
+            },
+            {
               id: 'duration',
               header: 'Duration',
               minWidth: 70,
@@ -519,6 +556,7 @@ export default function RunDetailPage() {
             modelCatalog={settings.org.modelCatalog ?? settings.deployedModelCatalog ?? []}
             tools={settings.dynamicAgentTools ?? []}
             systemWorkers={systemWorkerOptions(settings.agents)}
+            runToolCalls={agentToolCalls(promoting.name)}
             onDismiss={() => setPromoting(null)}
             onPromoted={(saved) => {
               setPromoting(null);

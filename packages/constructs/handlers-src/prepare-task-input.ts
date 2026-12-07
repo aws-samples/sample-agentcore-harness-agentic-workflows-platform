@@ -23,7 +23,7 @@ import {
   type PlanDocument,
   type PlanTask,
 } from '@agentic-platform/plan-schema';
-import { ddb, getArtifactText, nowIso, requireEnv } from './lib/common';
+import { ddb, getArtifactText, nowIso, requireEnv, taskSessionId } from './lib/common';
 import { temporalGroundingBlock } from './lib/prompt-context';
 import { loadAgentConfig, loadCatalogAgent } from './lib/runtime-config';
 
@@ -161,7 +161,7 @@ export async function handler(
     taskId,
     taskInput: {
       harnessArn,
-      sessionId: `${runId}-${taskId}`,
+      sessionId: taskSessionId(runId, taskId),
       messages: [{ Role: 'user', Content: [{ Text: sections.join('\n\n') }] }],
       allowedTools: task.allowedTools,
       ...overrides,
@@ -400,7 +400,7 @@ async function prepareReportInput(args: {
     taskId: REPORT_TASK_ID,
     taskInput: {
       harnessArn,
-      sessionId: `${runId}-report`,
+      sessionId: taskSessionId(runId, REPORT_TASK_ID),
       messages: [{ Role: 'user', Content: [{ Text: sections.join('\n\n') }] }],
       allowedTools: [],
       ...(await resolveInvocationOverrides(tableName, plan.report.worker)),

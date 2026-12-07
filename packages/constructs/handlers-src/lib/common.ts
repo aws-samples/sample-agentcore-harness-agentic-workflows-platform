@@ -5,6 +5,7 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { REPORT_TASK_ID } from '@agentic-platform/plan-schema';
 
 export const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
   marshallOptions: { removeUndefinedValues: true },
@@ -18,6 +19,11 @@ export function requireEnv(name: string): string {
     throw new Error(`Missing required environment variable: ${name}`);
   }
   return value;
+}
+
+/** Harness session of a task; the report's session ends in `-report`. */
+export function taskSessionId(runId: string, taskId: string): string {
+  return taskId === REPORT_TASK_ID ? `${runId}-report` : `${runId}-${taskId}`;
 }
 
 export function nowIso(): string {

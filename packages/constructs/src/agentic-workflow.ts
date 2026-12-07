@@ -208,12 +208,39 @@ export class AgenticWorkflow extends Construct {
       },
       props,
     );
+    // Every HarnessAgent the interpreter invokes for a task or the report,
+    // so PersistArtifact can read the task session's tool calls (D-37).
+    // ARN-only workers have no memory ARN at synth time and are left out.
+    // Values are memory ids, not ARNs, to stay well inside the 4 KB Lambda
+    // environment limit.
+    const sessionHarnesses = [
+      ...new Set(
+        [
+          ...Object.values(props.workers),
+          ...(props.dynamicAgent ? [props.dynamicAgent] : []),
+        ].filter((ref): ref is HarnessAgent => typeof ref !== 'string'),
+      ),
+    ];
+    const harnessMemoryMap = Object.fromEntries(
+      sessionHarnesses.map((agent) => [
+        agent.harnessArn,
+        Fn.select(1, Fn.split('/', agent.memoryArn)),
+      ]),
+    );
     const persistFn = this.createHandler(
       'PersistArtifactFn',
       'persist-artifact',
-      baseEnv,
+      {
+        ...baseEnv,
+        ...(sessionHarnesses.length > 0
+          ? { HARNESS_MEMORY_MAP: JSON.stringify(harnessMemoryMap) }
+          : {}),
+      },
       props,
     );
+    for (const agent of sessionHarnesses) {
+      agent.grantReadSessionEvents(persistFn);
+    }
     const finalizeFn = this.createHandler('FinalizeRunFn', 'finalize-run', {
       TABLE_NAME: props.table.tableName,
     }, props);
@@ -273,6 +300,7 @@ export class AgenticWorkflow extends Construct {
         'runId.$': '$.runId',
         'workflowId.$': '$.workflowId',
         'taskId.$': '$.taskId',
+        'harnessArn.$': '$.prep.taskInput.harnessArn',
         'invocation.$': '$.invocation',
       }),
       payloadResponseOnly: true,
@@ -284,6 +312,7 @@ export class AgenticWorkflow extends Construct {
         'runId.$': '$.runId',
         'workflowId.$': '$.workflowId',
         'taskId.$': '$.taskId',
+        'harnessArn.$': '$.prep.taskInput.harnessArn',
         'failure.$': '$.error',
       }),
       payloadResponseOnly: true,
@@ -309,7 +338,15 @@ export class AgenticWorkflow extends Construct {
       )
       .otherwise(taskDone);
 
-    prepareTask.addCatch(recordTaskFailure, { resultPath: '$.error' });
+    // A failed PrepareTaskInput leaves no $.prep, and a JSONPath to a
+    // missing field fails the execution, so give the failure record an
+    // empty harness (no session ran, so there are no tool calls to read).
+    const noTaskInput = new sfn.Pass(this, 'NoTaskInput', {
+      result: sfn.Result.fromObject({ taskInput: { harnessArn: '' } }),
+      resultPath: '$.prep',
+    });
+    noTaskInput.next(recordTaskFailure);
+    prepareTask.addCatch(noTaskInput, { resultPath: '$.error' });
     invokeWorker.addCatch(recordTaskFailure, { resultPath: '$.error' });
     invokeWorkerWithModel.addCatch(recordTaskFailure, { resultPath: '$.error' });
     invokeWorkerWithOverrides.addCatch(recordTaskFailure, {
@@ -406,6 +443,7 @@ export class AgenticWorkflow extends Construct {
         'runId.$': '$.runContext.runId',
         'workflowId.$': '$.runContext.workflowId',
         taskId: REPORT_TASK_ID,
+        'harnessArn.$': '$.prep.taskInput.harnessArn',
         'invocation.$': '$.invocation',
       }),
       payloadResponseOnly: true,
@@ -417,13 +455,20 @@ export class AgenticWorkflow extends Construct {
         'runId.$': '$.runContext.runId',
         'workflowId.$': '$.runContext.workflowId',
         taskId: REPORT_TASK_ID,
+        'harnessArn.$': '$.prep.taskInput.harnessArn',
         'failure.$': '$.error',
       }),
       payloadResponseOnly: true,
       resultPath: sfn.JsonPath.DISCARD,
     });
 
-    prepareReport.addCatch(recordReportFailure, { resultPath: '$.error' });
+    // Same as NoTaskInput: PrepareReportInput failed, so there is no $.prep.
+    const noReportInput = new sfn.Pass(this, 'NoReportInput', {
+      result: sfn.Result.fromObject({ taskInput: { harnessArn: '' } }),
+      resultPath: '$.prep',
+    });
+    noReportInput.next(recordReportFailure);
+    prepareReport.addCatch(noReportInput, { resultPath: '$.error' });
     invokeReport.addCatch(recordReportFailure, { resultPath: '$.error' });
     invokeReportWithOverrides.addCatch(recordReportFailure, {
       resultPath: '$.error',

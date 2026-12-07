@@ -1,0 +1,172 @@
+{
+  "_comment": "Redacted ListEvents pages for one dynamic_agent task session, shaped like the 2026-12-07 R-6 probe (run 5c0bc96d). Event 9 is a dangling toolUse: the task ended before the tool returned.",
+  "pages": [
+    {
+      "events": [
+        {
+          "memoryId": "dynamic_agent-REDACTED",
+          "actorId": "default",
+          "sessionId": "run-0001-climate_risk",
+          "eventId": "0000000000000001#redacted",
+          "eventTimestamp": "2026-12-07T09:40:01.000Z",
+          "payload": [
+            {
+              "conversational": {
+                "content": {
+                  "text": "{\"message\": {\"role\": \"user\", \"content\": [{\"text\": \"# Goal\\n[redacted task prompt]\"}]}}"
+                },
+                "role": "USER"
+              }
+            }
+          ]
+        },
+        {
+          "memoryId": "dynamic_agent-REDACTED",
+          "actorId": "default",
+          "sessionId": "run-0001-climate_risk",
+          "eventId": "0000000000000002#redacted",
+          "eventTimestamp": "2026-12-07T09:40:02.000Z",
+          "payload": [
+            {
+              "conversational": {
+                "content": {
+                  "text": "{\"message\": {\"role\": \"assistant\", \"content\": [{\"text\": \"Searching.\"}, {\"toolUse\": {\"toolUseId\": \"tooluse_A\", \"name\": \"MarketingWorkflowTavilyMcpTargetB493B02D___tavily_search\", \"input\": {\"query\": \"[redacted]\"}}}]}}"
+                },
+                "role": "ASSISTANT"
+              }
+            }
+          ]
+        },
+        {
+          "memoryId": "dynamic_agent-REDACTED",
+          "actorId": "default",
+          "sessionId": "run-0001-climate_risk",
+          "eventId": "0000000000000003#redacted",
+          "eventTimestamp": "2026-12-07T09:40:03.000Z",
+          "payload": [
+            {
+              "conversational": {
+                "content": {
+                  "text": "{\"message\": {\"role\": \"user\", \"content\": [{\"toolResult\": {\"toolUseId\": \"tooluse_A\", \"status\": \"success\", \"content\": [{\"text\": \"[Offloaded: 1 blocks, ~3,977 tokens]\"}]}}]}}"
+                },
+                "role": "USER"
+              }
+            }
+          ]
+        },
+        {
+          "memoryId": "dynamic_agent-REDACTED",
+          "actorId": "default",
+          "sessionId": "run-0001-climate_risk",
+          "eventId": "0000000000000004#redacted",
+          "eventTimestamp": "2026-12-07T09:40:04.000Z",
+          "payload": [
+            {
+              "conversational": {
+                "content": {
+                  "text": "{\"message\": {\"role\": \"assistant\", \"content\": [{\"toolUse\": {\"toolUseId\": \"tooluse_B\", \"name\": \"retrieve_context\", \"input\": {\"reference\": \"tooluse_A_0\", \"pattern\": \"[redacted]\"}}}]}}"
+                },
+                "role": "ASSISTANT"
+              }
+            }
+          ]
+        },
+        {
+          "memoryId": "dynamic_agent-REDACTED",
+          "actorId": "default",
+          "sessionId": "run-0001-climate_risk",
+          "eventId": "0000000000000005#redacted",
+          "eventTimestamp": "2026-12-07T09:40:05.000Z",
+          "payload": [
+            {
+              "conversational": {
+                "content": {
+                  "text": "{\"message\": {\"role\": \"user\", \"content\": [{\"toolResult\": {\"toolUseId\": \"tooluse_B\", \"status\": \"success\", \"content\": [{\"text\": \"[redacted]\"}]}}]}}"
+                },
+                "role": "USER"
+              }
+            },
+            {
+              "blob": {
+                "agent_state": "[redacted]"
+              }
+            }
+          ]
+        }
+      ],
+      "nextToken": "page-2"
+    },
+    {
+      "events": [
+        {
+          "memoryId": "dynamic_agent-REDACTED",
+          "actorId": "default",
+          "sessionId": "run-0001-climate_risk",
+          "eventId": "0000000000000006#redacted",
+          "eventTimestamp": "2026-12-07T09:40:06.000Z",
+          "payload": [
+            {
+              "conversational": {
+                "content": {
+                  "text": "{\"message\": {\"role\": \"assistant\", \"content\": [{\"toolUse\": {\"toolUseId\": \"tooluse_C\", \"name\": \"browser\", \"input\": {\"url\": \"[redacted]\"}}}, {\"toolUse\": {\"toolUseId\": \"tooluse_D\", \"name\": \"MarketingWorkflowTavilyMcpTargetB493B02D___tavily_search\", \"input\": {\"query\": \"[redacted]\"}}}]}}"
+                },
+                "role": "ASSISTANT"
+              }
+            }
+          ]
+        },
+        {
+          "memoryId": "dynamic_agent-REDACTED",
+          "actorId": "default",
+          "sessionId": "run-0001-climate_risk",
+          "eventId": "0000000000000007#redacted",
+          "eventTimestamp": "2026-12-07T09:40:07.000Z",
+          "payload": [
+            {
+              "conversational": {
+                "content": {
+                  "text": "{\"message\": {\"role\": \"user\", \"content\": [{\"toolResult\": {\"toolUseId\": \"tooluse_C\", \"status\": \"error\", \"content\": [{\"text\": \"[redacted]\"}]}}, {\"toolResult\": {\"toolUseId\": \"tooluse_D\", \"status\": \"success\", \"content\": [{\"text\": \"[redacted]\"}]}}]}}"
+                },
+                "role": "USER"
+              }
+            }
+          ]
+        },
+        {
+          "memoryId": "dynamic_agent-REDACTED",
+          "actorId": "default",
+          "sessionId": "run-0001-climate_risk",
+          "eventId": "0000000000000008#redacted",
+          "eventTimestamp": "2026-12-07T09:40:08.000Z",
+          "payload": [
+            {
+              "conversational": {
+                "content": {
+                  "text": "not json"
+                },
+                "role": "ASSISTANT"
+              }
+            }
+          ]
+        },
+        {
+          "memoryId": "dynamic_agent-REDACTED",
+          "actorId": "default",
+          "sessionId": "run-0001-climate_risk",
+          "eventId": "0000000000000009#redacted",
+          "eventTimestamp": "2026-12-07T09:40:09.000Z",
+          "payload": [
+            {
+              "conversational": {
+                "content": {
+                  "text": "{\"message\": {\"role\": \"assistant\", \"content\": [{\"toolUse\": {\"toolUseId\": \"tooluse_E\", \"name\": \"code_interpreter\", \"input\": {\"code\": \"[redacted]\"}}}]}}"
+                },
+                "role": "ASSISTANT"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

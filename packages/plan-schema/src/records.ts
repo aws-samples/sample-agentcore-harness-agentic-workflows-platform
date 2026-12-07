@@ -70,6 +70,34 @@ export type WorkflowRecord = z.infer<typeof WorkflowRecordSchema>;
 /** GSI used to list entities across partitions (workflow catalog). */
 export const LIST_INDEX_NAME = 'gsi1';
 
+/**
+ * Tools the harness itself adds to every agent (D-37). They are in no plan's
+ * tools list, so a tools-list adherence check ignores them.
+ * `retrieve_context` reads tool results the harness offloaded from context.
+ */
+export const HARNESS_INTERNAL_TOOLS: readonly string[] = ['retrieve_context'];
+
+/**
+ * A tool name as a plan's tools list names it. Gateway tools reach the model
+ * as `<GatewayTargetName>___<tool>`; built-in and harness tools are bare.
+ */
+export function normalizeToolName(name: string): string {
+  const at = name.lastIndexOf('___');
+  return at >= 0 ? name.slice(at + 3) : name;
+}
+
+/**
+ * How often a task's harness session called one tool (D-37). Counts cover
+ * every attempt of the task: Step Functions retries and retry-run passes
+ * reuse the same session. `errors` counts tool results with status `error`.
+ */
+export const ToolCallCountSchema = z.object({
+  name: z.string().min(1),
+  calls: z.number().int().min(0),
+  errors: z.number().int().min(0),
+});
+export type ToolCallCount = z.infer<typeof ToolCallCountSchema>;
+
 export const TaskRecordSchema = z.object({
   runId: z.string().min(1),
   taskId: z.string().min(1),
@@ -78,6 +106,12 @@ export const TaskRecordSchema = z.object({
   statusReason: z.string().optional(),
   artifactKey: z.string().optional(),
   tokens: TokenUsageSchema.optional(),
+  /**
+   * Tool calls read from the task's harness session, sorted by name (D-37).
+   * Absent on records written before D-37, for workers registered by ARN
+   * only, and when the best-effort read failed.
+   */
+  toolCalls: z.array(ToolCallCountSchema).optional(),
   startedAt: z.string().optional(),
   finishedAt: z.string().optional(),
 });

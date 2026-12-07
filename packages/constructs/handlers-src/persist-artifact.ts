@@ -8,6 +8,10 @@
  *
  * Failure path (invoked from Catch): records the failure reason on the task,
  * never throwing back so the wave can continue.
+ *
+ * Both paths also record the tools the task's harness session called
+ * (D-37), read best-effort from the harness memory: a failed or slow read
+ * leaves `toolCalls` off the record and never fails the persist.
  */
 import { GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import {
@@ -21,13 +25,17 @@ import {
   nowIso,
   putArtifactText,
   requireEnv,
+  taskSessionId,
 } from './lib/common';
 import { extractText, extractUsage, summarizeFailure } from './lib/invocation';
+import { taskToolCalls } from './lib/tool-calls';
 
 interface PersistArtifactEvent {
   runId: string;
   workflowId: string;
   taskId: string;
+  /** Harness the task ran on; '' when PrepareTaskInput failed (no session). */
+  harnessArn?: string;
   invocation?: unknown;
   failure?: unknown;
 }
@@ -39,6 +47,9 @@ export async function handler(
   const bucketName = requireEnv('BUCKET_NAME');
   const { runId, workflowId, taskId } = event;
   const isReport = taskId === REPORT_TASK_ID;
+  const toolCalls = await taskToolCalls(event.harnessArn, taskSessionId(runId, taskId));
+  const toolCallsSet = toolCalls ? ', toolCalls = :toolCalls' : '';
+  const toolCallsValue = toolCalls ? { ':toolCalls': toolCalls } : {};
 
   if (event.failure !== undefined || event.invocation === undefined) {
     const reason = summarizeFailure(event.failure);
@@ -48,7 +59,7 @@ export async function handler(
           TableName: tableName,
           Key: tableKeys.task(runId, taskId),
           UpdateExpression:
-            'SET #status = :failed, statusReason = :reason, finishedAt = :now',
+            `SET #status = :failed, statusReason = :reason, finishedAt = :now${toolCallsSet}`,
           ConditionExpression: '#status <> :succeeded',
           ExpressionAttributeNames: { '#status': 'status' },
           ExpressionAttributeValues: {
@@ -56,6 +67,7 @@ export async function handler(
             ':succeeded': 'succeeded',
             ':reason': reason,
             ':now': nowIso(),
+            ...toolCallsValue,
           },
         }),
       );
@@ -92,7 +104,7 @@ export async function handler(
         TableName: tableName,
         Key: tableKeys.task(runId, taskId),
         UpdateExpression:
-          'SET #status = :succeeded, artifactKey = :key, tokens = :tokens, finishedAt = :now',
+          `SET #status = :succeeded, artifactKey = :key, tokens = :tokens, finishedAt = :now${toolCallsSet}`,
         ConditionExpression: '#status <> :succeeded',
         ExpressionAttributeNames: { '#status': 'status' },
         ExpressionAttributeValues: {
@@ -100,6 +112,7 @@ export async function handler(
           ':key': artifactKey,
           ':tokens': usage,
           ':now': nowIso(),
+          ...toolCallsValue,
         },
       }),
     );

@@ -49,6 +49,11 @@ export class HarnessAgent extends Construct {
   public readonly harnessName: string;
   /** The resolved model id (config.modelId ?? defaultModelId prop). */
   public readonly modelId: string;
+  /**
+   * ARN of the memory the service creates for this harness, which holds
+   * each session's conversation events (D-13, D-37).
+   */
+  public readonly memoryArn: string;
 
   constructor(scope: Construct, id: string, props: HarnessAgentProps) {
     super(scope, id);
@@ -130,6 +135,7 @@ export class HarnessAgent extends Construct {
     this.harnessArn = this.harness.attrArn;
     this.harnessName = this.config.name;
     this.modelId = modelId;
+    this.memoryArn = this.harness.attrMemoryManagedMemoryConfigurationArn;
   }
 
   /**
@@ -148,6 +154,19 @@ export class HarnessAgent extends Construct {
         'bedrock-agentcore:InvokeAgentRuntime',
       ],
       resourceArns: [this.harnessArn, `${this.harnessArn}/*`],
+    });
+  }
+
+  /**
+   * Grant reading this harness's session events, so a caller can count the
+   * tools a session called (D-37). A data-plane read on this harness's
+   * memory only; no control-plane action (D-10).
+   */
+  public grantReadSessionEvents(grantee: iam.IGrantable): iam.Grant {
+    return iam.Grant.addToPrincipal({
+      grantee,
+      actions: ['bedrock-agentcore:ListEvents'],
+      resourceArns: [this.memoryArn],
     });
   }
 

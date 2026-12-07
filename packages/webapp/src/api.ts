@@ -8,13 +8,14 @@ import type {
   DynamicAgentChange,
   PlanDocument,
   PlanDraftProgress,
+  ToolCallCount,
 } from '@agentic-platform/plan-schema';
 import { currentToken, signOut } from './auth';
 import { loadConfig } from './config';
 import type { CatalogAgentBody } from './dynamicAgents';
 import { readSseEvents } from './sse';
 
-export type { DynamicAgent, DynamicAgentChange };
+export type { DynamicAgent, DynamicAgentChange, ToolCallCount };
 /** A promoted dynamic agent as GET /settings returns it (D-34). */
 export type CatalogAgent = CatalogAgentRecord;
 
@@ -130,6 +131,8 @@ export interface TaskView {
   statusReason?: string;
   artifactKey?: string;
   tokens?: { inputTokens: number; outputTokens: number };
+  /** Tools the task's session called, every attempt (D-37); absent on older runs. */
+  toolCalls?: ToolCallCount[];
   startedAt?: string;
   finishedAt?: string;
 }

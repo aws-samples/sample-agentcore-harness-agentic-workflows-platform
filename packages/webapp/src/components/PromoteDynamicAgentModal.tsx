@@ -3,7 +3,8 @@
  * catalog agent (D-34). Promoted agents are DynamoDB rows, not deployed
  * harnesses, so saving takes effect from the next plan draft or run.
  * Validation (name clashes, tools, models, provenance) is server-side; its
- * error text is shown inline.
+ * error text is shown inline. Promoting from a run also shows the tools the
+ * agent's tasks called there, against the tools list it ran with (D-37).
  */
 import { useEffect, useState } from 'react';
 import { DYNAMIC_AGENT_NAME_PATTERN } from '@agentic-platform/plan-schema';
@@ -23,7 +24,9 @@ import {
   type CatalogAgent,
   type CatalogModelEntry,
   type DynamicAgent,
+  type ToolCallCount,
 } from '../api';
+import ToolCallsSummary from './ToolCallsSummary';
 import {
   catalogAgentBody,
   dynamicToolOptions,
@@ -44,6 +47,8 @@ interface PromoteDynamicAgentModalProps {
   /** Tools available to dynamic agents (GET /settings dynamicAgentTools). */
   tools: string[];
   systemWorkers: WorkerOption[];
+  /** Promoting from a run: the tasks that used the agent and their tool calls. */
+  runToolCalls?: { taskIds: string[]; toolCalls: ToolCallCount[] | undefined };
   onDismiss: () => void;
   onPromoted: (agent: CatalogAgent) => void;
   /** Edit mode: the catalog row being edited. */
@@ -59,6 +64,7 @@ export default function PromoteDynamicAgentModal({
   modelCatalog,
   tools,
   systemWorkers,
+  runToolCalls,
   onDismiss,
   onPromoted,
   existing,
@@ -169,6 +175,23 @@ export default function PromoteDynamicAgentModal({
             Catalog agents are offered to the planner for every workflow and run on the shared
             dynamic_agent harness. Promoting saves data only; nothing is deployed.
           </Alert>
+        )}
+        {runToolCalls && (
+          <FormField
+            label="Tool calls in this run"
+            description={
+              runToolCalls.taskIds.length === 0
+                ? 'No task in this run used this agent.'
+                : `Tasks ${runToolCalls.taskIds.join(', ')}, every attempt. ${
+                    agent.tools === undefined
+                      ? 'The agent ran with no tools list, so there is nothing to check against.'
+                      : 'Checked against the tools list the agent ran with.'
+                  }`
+            }
+            stretch
+          >
+            <ToolCallsSummary toolCalls={runToolCalls.toolCalls} toolsList={agent.tools} />
+          </FormField>
         )}
         <FormField
           label="Catalog name"

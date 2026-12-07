@@ -370,6 +370,49 @@ describe('dynamic_agent reservation', () => {
     expect(definition).toContain('ThrottlingException');
   });
 
+  it('lets PersistArtifact list session events on task harness memories only (D-37)', () => {
+    const { template } = synthWithDynamic();
+    const persist = handlerFunction(template, 'persist-artifact') as {
+      Properties: {
+        Role: { 'Fn::GetAtt': [string, string] };
+        Environment: { Variables: Record<string, unknown> };
+      };
+    };
+    const roleId = persist.Properties.Role['Fn::GetAtt'][0];
+    const statements = Object.values(template.findResources('AWS::IAM::Policy'))
+      .filter((policy) => JSON.stringify(policy).includes(`"Ref":"${roleId}"`))
+      .flatMap(
+        (policy) =>
+          (policy as { Properties: { PolicyDocument: { Statement: unknown[] } } }).Properties
+            .PolicyDocument.Statement as Array<{ Action: string | string[]; Resource: unknown }>,
+      );
+    const agentcore = statements.filter((statement) =>
+      JSON.stringify(statement.Action).includes('bedrock-agentcore:'),
+    );
+    expect(agentcore.length).toBeGreaterThan(0);
+    const resources = agentcore.flatMap((statement) => {
+      expect([statement.Action].flat()).toEqual(['bedrock-agentcore:ListEvents']);
+      return [statement.Resource].flat();
+    });
+    // Every resource is a harness's service-created memory ARN: no '*'.
+    for (const resource of resources) {
+      expect(resource).toEqual({
+        'Fn::GetAtt': [expect.any(String), 'Memory.ManagedMemoryConfiguration.Arn'],
+      });
+    }
+    const harnesses = resources
+      .map((resource) => (resource as { 'Fn::GetAtt': [string] })['Fn::GetAtt'][0])
+      .sort();
+    expect(harnesses).toEqual(
+      ['dynamic_agent', 'report_generator', 'web_research']
+        .map((name) => harnessLogicalId(template, name))
+        .sort(),
+    );
+    expect(JSON.stringify(persist.Properties.Environment.Variables)).toContain(
+      'HARNESS_MEMORY_MAP',
+    );
+  });
+
   it('carries no control-plane permissions with dynamic_agent declared (D-10)', () => {
     const { template } = synthWithDynamic();
     const policies = JSON.stringify(template.findResources('AWS::IAM::Policy'));

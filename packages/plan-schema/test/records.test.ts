@@ -3,8 +3,10 @@ import {
   AgentConfigRecordSchema,
   CatalogAgentRecordSchema,
   OrgSettingsRecordSchema,
+  normalizeToolName,
   RunRecordSchema,
   tableKeys,
+  TaskRecordSchema,
 } from '../src/records';
 
 describe('AgentConfigRecordSchema', () => {
@@ -179,5 +181,26 @@ describe('RunRecordSchema replan fields (D-36)', () => {
         dynamicAgentChanges: [{ name: 'a', change: 'changed', fields: ['name'] }],
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('TaskRecordSchema tool calls (D-37)', () => {
+  const legacy = { runId: 'r', taskId: 't', status: 'succeeded' };
+  it('loads a record written before tool calls were recorded', () => {
+    expect(TaskRecordSchema.parse(legacy).toolCalls).toBeUndefined();
+  });
+  it('accepts tool call counts', () => {
+    const parsed = TaskRecordSchema.parse({
+      ...legacy,
+      toolCalls: [{ name: 'tavily_search', calls: 3, errors: 1 }],
+    });
+    expect(parsed.toolCalls).toEqual([{ name: 'tavily_search', calls: 3, errors: 1 }]);
+  });
+  it('strips the gateway target prefix from tool names', () => {
+    expect(normalizeToolName('MarketingWorkflowTavilyMcpTargetB493B02D___tavily_search')).toBe(
+      'tavily_search',
+    );
+    expect(normalizeToolName('a___b___c')).toBe('c');
+    expect(normalizeToolName('browser')).toBe('browser');
   });
 });
