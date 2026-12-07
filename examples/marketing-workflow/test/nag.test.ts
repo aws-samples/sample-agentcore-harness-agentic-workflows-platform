@@ -4,13 +4,17 @@ import { AwsSolutionsChecks } from 'cdk-nag';
 import { describe, expect, it } from 'vitest';
 import { MarketingWorkflowStack } from '../lib/marketing-workflow-stack';
 const MODEL_ID = 'apac.anthropic.claude-sonnet-test';
-function nagFindings(deployWebapp?: boolean) {
+const ACCOUNT_ENV = { account: '123456789012', region: 'ap-southeast-2' };
+function nagFindings(
+  deployWebapp?: boolean,
+  env: { account?: string; region: string } = ACCOUNT_ENV,
+) {
   const app = new App();
   const stack = new MarketingWorkflowStack(app, 'MarketingWorkflowNagTest', {
     defaultModelId: MODEL_ID,
     removalPolicy: RemovalPolicy.DESTROY,
     ...(deployWebapp === undefined ? {} : { deployWebapp }),
-    env: { account: '123456789012', region: 'ap-southeast-2' },
+    env,
   });
   Aspects.of(stack).add(new AwsSolutionsChecks());
   const annotations = Annotations.fromStack(stack);
@@ -30,6 +34,13 @@ describe('cdk-nag AwsSolutions', () => {
   });
   it('reports no unsuppressed findings with the default webapp hosting', () => {
     const { errors, warnings } = nagFindings();
+    expect(errors).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+  // bin/ passes CDK_DEFAULT_ACCOUNT, which is unset without credentials, so
+  // ARNs render with <AWS::AccountId> in the account segment.
+  it('reports no unsuppressed findings in an env-agnostic account synth', () => {
+    const { errors, warnings } = nagFindings(undefined, { region: 'ap-southeast-2' });
     expect(errors).toEqual([]);
     expect(warnings).toEqual([]);
   });

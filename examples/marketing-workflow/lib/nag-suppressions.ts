@@ -24,8 +24,12 @@ function rx(pattern: RegExp): AppliesTo {
 }
 
 // ── Shared appliesTo patterns ──────────────────────────────────────────
-// Region/account segments use [^:]* so concrete-account and env-agnostic
-// (<AWS::AccountId>) synths both match.
+// Region/account segments accept a literal value or the rendered pseudo
+// parameter (<AWS::Region>, <AWS::AccountId>), so concrete-account and
+// env-agnostic synths (no CDK_DEFAULT_ACCOUNT) both match. The tokens
+// contain colons, so a plain [^:]* segment would not match them.
+const REGION = String.raw`(?:[a-z0-9-]+|<AWS::Region>)`;
+const ACCOUNT = String.raw`(?:\d{12}|<AWS::AccountId>)`;
 const LAMBDA_QUALIFIER = rx(/^Resource::<[A-Za-z0-9]+\.Arn>:\*$/);
 const HARNESS_ENDPOINTS = rx(/^Resource::<WorkloadAgent[A-Za-z0-9]+\.Arn>\/\*$/);
 const S3_ACTION_GROUPS = [
@@ -88,7 +92,9 @@ export function applyNagSuppressions(stack: Stack): void {
         id: 'AwsSolutions-IAM5',
         appliesTo: [
           rx(
-            /^Resource::arn:<AWS::Partition>:logs:[^:]*:[^:]*:log-group:\/aws\/bedrock-agentcore\/runtimes\/\*(:log-stream:\*)?$/,
+            new RegExp(
+              String.raw`^Resource::arn:<AWS::Partition>:logs:${REGION}:${ACCOUNT}:log-group:\/aws\/bedrock-agentcore\/runtimes\/\*(:log-stream:\*)?$`,
+            ),
           ),
         ],
         reason:
@@ -97,7 +103,7 @@ export function applyNagSuppressions(stack: Stack): void {
       {
         id: 'AwsSolutions-IAM5',
         appliesTo: [
-          rx(/^Resource::arn:<AWS::Partition>:bedrock-agentcore:[^:]*:[^:]*:memory\/[A-Za-z0-9_]+-\*$/),
+          rx(new RegExp(String.raw`^Resource::arn:<AWS::Partition>:bedrock-agentcore:${REGION}:${ACCOUNT}:memory\/[A-Za-z0-9_]+-\*$`)),
         ],
         reason:
           "The service auto-creates this harness's memory as <harnessName>-<suffix>; scoped to this harness's prefix (D-13).",
@@ -110,8 +116,9 @@ export function applyNagSuppressions(stack: Stack): void {
       {
         id: 'AwsSolutions-IAM5',
         appliesTo: [
-          rx(/^Resource::arn:<AWS::Partition>:bedrock:[^:]*:[^:]*:(application-)?inference-profile\/\*$/),
-          rx(/^Resource::arn:<AWS::Partition>:bedrock:[^:]*::foundation-model\/\*$/),
+          rx(new RegExp(String.raw`^Resource::arn:<AWS::Partition>:bedrock:${REGION}:${ACCOUNT}:(application-)?inference-profile\/\*$`)),
+          // Region is this region, * or empty: cross-region and global profiles.
+          rx(new RegExp(String.raw`^Resource::arn:<AWS::Partition>:bedrock:(?:${REGION}|\*)?::foundation-model\/\*$`)),
         ],
         reason:
           'Models are chosen at runtime from the admin-editable catalog (D-19/D-20) and cross-region/global profiles route to foundation models in other regions; scoped to this account\'s profiles in this region, with cross-region model access conditioned on bedrock:InferenceProfileArn (D-38).',
@@ -165,14 +172,14 @@ export function applyNagSuppressions(stack: Stack): void {
       },
       {
         id: 'AwsSolutions-IAM5',
-        appliesTo: [rx(/^Resource::arn:<AWS::Partition>:states:[^:]*:[^:]*:execution:.+:\*$/)],
+        appliesTo: [rx(new RegExp(String.raw`^Resource::arn:<AWS::Partition>:states:${REGION}:${ACCOUNT}:execution:.+:\*$`))],
         reason:
           'DescribeExecution on executions of the one interpreter state machine (D-15 reconciliation).',
       },
       {
         id: 'AwsSolutions-IAM5',
         appliesTo: [
-          rx(/^Resource::arn:<AWS::Partition>:scheduler:[^:]*:[^:]*:schedule\/<[A-Za-z0-9]+>\/\*$/),
+          rx(new RegExp(String.raw`^Resource::arn:<AWS::Partition>:scheduler:${REGION}:${ACCOUNT}:schedule\/<[A-Za-z0-9]+>\/\*$`)),
         ],
         reason: "Schedules inside the workload's own schedule group.",
       },
@@ -222,7 +229,9 @@ export function applyNagSuppressions(stack: Stack): void {
       id: 'AwsSolutions-IAM5',
       appliesTo: [
         rx(
-          /^Resource::arn:<AWS::Partition>:bedrock-agentcore:[^:]*:[^:]*:workload-identity-directory\/default\/workload-identity\/[A-Za-z0-9_-]+-\*$/,
+          new RegExp(
+            String.raw`^Resource::arn:<AWS::Partition>:bedrock-agentcore:${REGION}:${ACCOUNT}:workload-identity-directory\/default\/workload-identity\/[A-Za-z0-9_-]+-\*$`,
+          ),
         ),
       ],
       reason: 'Gateway workload identity, whose name carries a service-generated suffix.',
@@ -230,7 +239,7 @@ export function applyNagSuppressions(stack: Stack): void {
     {
       id: 'AwsSolutions-IAM5',
       appliesTo: [
-        rx(/^Resource::arn:<AWS::Partition>:secretsmanager:[^:]*:[^:]*:secret:bedrock-agentcore-identity!\*$/),
+        rx(new RegExp(String.raw`^Resource::arn:<AWS::Partition>:secretsmanager:${REGION}:${ACCOUNT}:secret:bedrock-agentcore-identity!\*$`)),
       ],
       reason: 'AgentCore Identity token-vault secrets for this account.',
     },
@@ -246,7 +255,7 @@ export function applyNagSuppressions(stack: Stack): void {
       {
         id: 'AwsSolutions-IAM5',
         appliesTo: [
-          rx(/^Resource::arn:<AWS::Partition>:secretsmanager:[^:]*:[^:]*:secret:marketing-workflow\/[a-z0-9-]+-\*$/),
+          rx(new RegExp(String.raw`^Resource::arn:<AWS::Partition>:secretsmanager:${REGION}:${ACCOUNT}:secret:marketing-workflow\/[a-z0-9-]+-\*$`)),
         ],
         reason:
           'Exactly one named secret; Secrets Manager appends a random 6-character suffix to the ARN.',
