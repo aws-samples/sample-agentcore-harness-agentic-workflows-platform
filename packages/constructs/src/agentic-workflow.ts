@@ -436,6 +436,15 @@ export class AgenticWorkflow extends Construct {
     this.stateMachine = new sfn.StateMachine(this, 'Interpreter', {
       definitionBody: sfn.DefinitionBody.fromChainable(definition),
       tracingEnabled: props.tracingEnabled ?? true,
+      // ALL execution events for the audit trail (WA SEC-L3), but no
+      // execution data, so task outputs and report text never reach logs.
+      logs: {
+        destination: new logs.LogGroup(this, 'InterpreterLogs', {
+          retention: logs.RetentionDays.THREE_MONTHS,
+        }),
+        level: sfn.LogLevel.ALL,
+        includeExecutionData: false,
+      },
       comment:
         'Agentic plan interpreter: waves of parallel harness invocations with skip propagation and idempotent persistence',
     });

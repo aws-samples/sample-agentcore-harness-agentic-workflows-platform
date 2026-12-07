@@ -38,6 +38,8 @@ export class ObservabilityPack extends Construct {
 
     this.alarmTopic = new sns.Topic(this, 'AlarmTopic', {
       displayName: `${props.workloadName} workload alarms`,
+      // Deny publishes over plain HTTP; CloudWatch alarm actions use TLS.
+      enforceSSL: true,
     });
     if (props.alarmEmail) {
       this.alarmTopic.addSubscription(

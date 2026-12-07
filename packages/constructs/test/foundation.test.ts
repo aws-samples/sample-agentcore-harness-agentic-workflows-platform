@@ -64,6 +64,25 @@ describe('AgenticFoundation', () => {
     expect(json).toContain('ForEachTask');
   });
 
+  it('logs every interpreter event without execution data and enforces TLS on the alarm topic', () => {
+    const { template } = synth();
+    template.hasResourceProperties('AWS::StepFunctions::StateMachine', {
+      LoggingConfiguration: Match.objectLike({
+        Level: 'ALL',
+        IncludeExecutionData: false,
+      }),
+    });
+    template.hasResourceProperties('AWS::SNS::TopicPolicy', {
+      PolicyDocument: Match.objectLike({
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Effect: 'Deny',
+            Condition: { Bool: { 'aws:SecureTransport': 'false' } },
+          }),
+        ]),
+      }),
+    });
+  });
   it('restricts the scheduler role to starting the interpreter only', () => {
     const { template } = synth();
     template.hasResourceProperties('AWS::IAM::Role', {

@@ -54,6 +54,12 @@ describe('AgenticApi', () => {
     });
   });
 
+  it('writes access logs from the default HTTP API stage', () => {
+    const { template } = synth();
+    template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
+      AccessLogSettings: Match.objectLike({ DestinationArn: Match.anyValue() }),
+    });
+  });
   it('scopes the router to the narrow runtime surface', () => {
     const { template } = synth();
     const policies = JSON.stringify(template.findResources('AWS::IAM::Policy'));
