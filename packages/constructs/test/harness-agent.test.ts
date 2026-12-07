@@ -136,4 +136,41 @@ describe('HarnessAgent', () => {
     );
     expect(policies).toContain('bedrock-agentcore:InvokeHarness');
   });
+  it('scopes model invocation to inference profiles and foundation models (D-38)', () => {
+    const s = new Stack(new App(), 'TestStack', {
+      env: { account: '123456789012', region: 'ap-southeast-2' },
+    });
+    new HarnessAgent(s, 'Worker', {
+      config: { name: 'w', instructions: 'x', modelId: MODEL_ID },
+    });
+    const policies = Template.fromStack(s).findResources('AWS::IAM::Policy');
+    const statements = Object.values(policies).flatMap(
+      (p: any) => p.Properties.PolicyDocument.Statement as any[],
+    );
+    const invoke = statements.filter((st) =>
+      ([] as string[]).concat(st.Action).includes('bedrock:InvokeModel'),
+    );
+    expect(invoke.length).toBeGreaterThan(0);
+    for (const st of invoke) {
+      expect(st.Resource).not.toBe('*');
+      if (Array.isArray(st.Resource)) expect(st.Resource).not.toContain('*');
+    }
+    const bySid = Object.fromEntries(invoke.map((st) => [st.Sid, st]));
+    expect(Object.keys(bySid)).toEqual(
+      expect.arrayContaining([
+        'InvokeInferenceProfiles',
+        'InvokeFoundationModelsInRegion',
+        'InvokeFoundationModelsViaInferenceProfiles',
+      ]),
+    );
+    expect(
+      bySid.InvokeFoundationModelsViaInferenceProfiles.Condition?.ArnLike?.[
+        'bedrock:InferenceProfileArn'
+      ],
+    ).toBeDefined();
+    const resources = JSON.stringify(invoke.map((st) => st.Resource));
+    expect(resources).toContain('inference-profile/*');
+    expect(resources).toContain('application-inference-profile/*');
+    expect(resources).toContain('::foundation-model/*');
+  });
 });

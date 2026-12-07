@@ -208,6 +208,8 @@ export class HarnessAgent extends Construct {
         ],
       }),
     );
+    // Accepted limitation (D-38): these X-Ray actions support no
+    // resource-level permissions, so '*' is the only valid resource.
     role.addToPolicy(
       new iam.PolicyStatement({
         sid: 'RuntimeTracesAndMetrics',
@@ -220,6 +222,8 @@ export class HarnessAgent extends Construct {
         resources: ['*'],
       }),
     );
+    // Accepted limitation (D-38): PutMetricData supports no resource-level
+    // permissions; the cloudwatch:namespace condition is the scoping control.
     role.addToPolicy(
       new iam.PolicyStatement({
         sid: 'RuntimeMetrics',
@@ -231,14 +235,87 @@ export class HarnessAgent extends Construct {
       }),
     );
 
-    // Model invocation. Inference profiles fan out across regional model ARNs,
-    // so this stays '*' for now; tightening to explicit profile ARNs is a
-    // planned fast-follow.
+    // Model invocation (D-38), scoped by ARN type, region and account rather
+    // than by model. Model ids are chosen at RUNTIME: admins override the
+    // model catalog (D-19), D-20 verification accepts any foundation model or
+    // system inference profile the account lists, the planner assigns
+    // per-task overrides (D-18), and planner-defined agents pick their own.
+    // Enumerating the deployed catalog at synth time would break all of
+    // those, so the role grants:
+    //  1. this account's inference profiles (system and application) in this
+    //     region;
+    //  2. foundation models in this region (direct on-demand ids, and the
+    //     source-region leg of a profile call);
+    //  3. foundation models in ANY region, including the region-less
+    //     `arn:aws:bedrock:::foundation-model/*` form global profiles route
+    //     to, ONLY when the call arrives through one of the profiles in (1)
+    //     (`bedrock:InferenceProfileArn`, the AWS-documented pattern for
+    //     geographic and global cross-Region inference). The region wildcard
+    //     is needed because a profile picks the destination region per call.
+    // No longer reachable: provisioned throughput, custom and imported
+    // models, prompt routers, marketplace endpoints, and other accounts' or
+    // regions' profiles. A workload that needs one passes its own
+    // `executionRole`.
+    const profileArns = [
+      stack.formatArn({
+        service: 'bedrock',
+        resource: 'inference-profile',
+        resourceName: '*',
+      }),
+      stack.formatArn({
+        service: 'bedrock',
+        resource: 'application-inference-profile',
+        resourceName: '*',
+      }),
+    ];
+    const invokeActions = [
+      'bedrock:InvokeModel',
+      'bedrock:InvokeModelWithResponseStream',
+    ];
     role.addToPolicy(
       new iam.PolicyStatement({
-        sid: 'InvokeModels',
-        actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
-        resources: ['*'],
+        sid: 'InvokeInferenceProfiles',
+        actions: invokeActions,
+        resources: profileArns,
+      }),
+    );
+    role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'InvokeFoundationModelsInRegion',
+        actions: invokeActions,
+        resources: [
+          stack.formatArn({
+            service: 'bedrock',
+            account: '',
+            resource: 'foundation-model',
+            resourceName: '*',
+          }),
+        ],
+      }),
+    );
+    role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'InvokeFoundationModelsViaInferenceProfiles',
+        actions: invokeActions,
+        resources: [
+          stack.formatArn({
+            service: 'bedrock',
+            region: '*',
+            account: '',
+            resource: 'foundation-model',
+            resourceName: '*',
+          }),
+          stack.formatArn({
+            service: 'bedrock',
+            region: '',
+            account: '',
+            resource: 'foundation-model',
+            resourceName: '*',
+          }),
+        ],
+        conditions: {
+          ArnLike: { 'bedrock:InferenceProfileArn': profileArns },
+        },
       }),
     );
 

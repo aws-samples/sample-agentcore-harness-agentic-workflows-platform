@@ -210,7 +210,8 @@ export class AgenticApi extends Construct {
     foundation.scheduler.grantManageSchedules(this.routerFunction);
     this.plannerJobFunction.grantInvoke(this.routerFunction);
     // Model-id verification on org settings saves (D-20): list-only, and
-    // these Bedrock list actions do not support resource scoping.
+    // these Bedrock list actions do not support resource scoping
+    // (accepted limitation, D-38).
     this.routerFunction.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['bedrock:ListFoundationModels', 'bedrock:ListInferenceProfiles'],
