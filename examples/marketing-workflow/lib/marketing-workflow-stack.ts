@@ -38,6 +38,7 @@ import {
 import type { CatalogModel } from '@agentic-platform/plan-schema';
 import { AgenticApi } from '@agentic-platform/api';
 import { TOOL_DEFINITIONS } from '@agentic-platform/tools';
+import { applyNagSuppressions } from './nag-suppressions';
 import { toGatewayToolDefinitions } from './tool-schema-convert';
 
 export interface MarketingWorkflowStackProps extends StackProps {
@@ -263,6 +264,8 @@ export class MarketingWorkflowStack extends Stack {
     }
 
     new CfnOutput(this, 'GatewayArn', { value: gateway.gatewayArn });
+    // Last: path-scoped cdk-nag suppressions need every resource to exist.
+    applyNagSuppressions(this);
   }
 
   private deployWebapp(api: AgenticApi): void {
@@ -330,18 +333,7 @@ export class MarketingWorkflowStack extends Stack {
           }
         : {}),
     });
-    // OAC for Lambda URLs needs BOTH permissions on the CloudFront principal
-    // (AWS docs: "Grant CloudFront permission to access the Lambda function
-    // URL"); CDK's FunctionUrlOrigin.withOriginAccessControl adds only
-    // InvokeFunctionUrl, and without InvokeFunction the origin answers 403
-    // before the handler runs (live finding, D-30).
-    if (api.chatStreamFunction) {
-      api.chatStreamFunction.addPermission('InvokeFromWebAppDistribution', {
-        principal: new iam.ServicePrincipal('cloudfront.amazonaws.com'),
-        action: 'lambda:InvokeFunction',
-        sourceArn: `arn:${this.partition}:cloudfront::${this.account}:distribution/${distribution.distributionId}`,
-      });
-    }
+    // aws-cdk-lib >= 2.278 grants both InvokeFunctionUrl and InvokeFunction for OAC (D-30, D-38).
     // Two deployments so cache lifetimes match how Vite names files. Hashed
     // assets (assets/index-<hash>.js) never change in place, so they are
     // immutable for a year and old ones are kept — a tab opened before a

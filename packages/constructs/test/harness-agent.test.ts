@@ -136,4 +136,51 @@ describe('HarnessAgent', () => {
     );
     expect(policies).toContain('bedrock-agentcore:InvokeHarness');
   });
+  it('scopes model invocation to inference profiles and foundation models (D-38)', () => {
+    const s = new Stack(new App(), 'TestStack', {
+      env: { account: '123456789012', region: 'ap-southeast-2' },
+    });
+    new HarnessAgent(s, 'Worker', {
+      config: { name: 'w', instructions: 'x', modelId: MODEL_ID },
+    });
+    const policies = Template.fromStack(s).findResources('AWS::IAM::Policy');
+    const statements = Object.values(policies).flatMap(
+      (p: any) => p.Properties.PolicyDocument.Statement as any[],
+    );
+    const invoke = statements.filter((st) =>
+      ([] as string[]).concat(st.Action).includes('bedrock:InvokeModel'),
+    );
+    expect(invoke.length).toBeGreaterThan(0);
+    for (const st of invoke) {
+      expect(st.Resource).not.toBe('*');
+      if (Array.isArray(st.Resource)) expect(st.Resource).not.toContain('*');
+    }
+    const bySid = Object.fromEntries(invoke.map((st) => [st.Sid, st]));
+    expect(Object.keys(bySid)).toEqual(
+      expect.arrayContaining([
+        'InvokeInferenceProfiles',
+        'InvokeFoundationModelsInRegion',
+        'InvokeFoundationModelsViaInferenceProfiles',
+      ]),
+    );
+    const arn = (suffix: string) => ({
+      'Fn::Join': ['', ['arn:', { Ref: 'AWS::Partition' }, suffix]],
+    });
+    const profileArns = [
+      arn(':bedrock:ap-southeast-2:123456789012:inference-profile/*'),
+      arn(':bedrock:ap-southeast-2:123456789012:application-inference-profile/*'),
+    ];
+    expect(bySid.InvokeInferenceProfiles.Resource).toEqual(profileArns);
+    expect(bySid.InvokeFoundationModelsInRegion.Resource).toEqual(
+      arn(':bedrock:ap-southeast-2::foundation-model/*'),
+    );
+    // Any-region leg plus the region-less form global profiles route to.
+    expect(bySid.InvokeFoundationModelsViaInferenceProfiles.Resource).toEqual([
+      arn(':bedrock:*::foundation-model/*'),
+      arn(':bedrock:::foundation-model/*'),
+    ]);
+    expect(bySid.InvokeFoundationModelsViaInferenceProfiles.Condition).toEqual({
+      ArnLike: { 'bedrock:InferenceProfileArn': profileArns },
+    });
+  });
 });

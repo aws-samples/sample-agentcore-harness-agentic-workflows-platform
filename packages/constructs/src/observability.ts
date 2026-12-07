@@ -5,9 +5,10 @@
  * adds the workload-level view: interpreter executions, failures, duration,
  * and the scheduler DLQ.
  */
-import { Duration } from 'aws-cdk-lib';
+import { ArnFormat, Duration, Stack } from 'aws-cdk-lib';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as actions from 'aws-cdk-lib/aws-cloudwatch-actions';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as sfn from 'aws-cdk-lib/aws-stepfunctions';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as subscriptions from 'aws-cdk-lib/aws-sns-subscriptions';
@@ -38,7 +39,33 @@ export class ObservabilityPack extends Construct {
 
     this.alarmTopic = new sns.Topic(this, 'AlarmTopic', {
       displayName: `${props.workloadName} workload alarms`,
+      // Deny publishes over plain HTTP; CloudWatch alarm actions use TLS.
+      enforceSSL: true,
     });
+    // enforceSSL creates a topic policy, which replaces SNS's default
+    // same-account policy, so CloudWatch alarm actions would be refused
+    // ("CloudWatch Alarms is not authorized to perform: SNS:Publish").
+    // Allow only this account's alarms to publish (D-38).
+    const stack = Stack.of(this);
+    this.alarmTopic.addToResourcePolicy(
+      new iam.PolicyStatement({
+        sid: 'AllowCloudWatchAlarmsToPublish',
+        principals: [new iam.ServicePrincipal('cloudwatch.amazonaws.com')],
+        actions: ['sns:Publish'],
+        resources: [this.alarmTopic.topicArn],
+        conditions: {
+          StringEquals: { 'aws:SourceAccount': stack.account },
+          ArnLike: {
+            'aws:SourceArn': stack.formatArn({
+              service: 'cloudwatch',
+              resource: 'alarm',
+              resourceName: '*',
+              arnFormat: ArnFormat.COLON_RESOURCE_NAME,
+            }),
+          },
+        },
+      }),
+    );
     if (props.alarmEmail) {
       this.alarmTopic.addSubscription(
         new subscriptions.EmailSubscription(props.alarmEmail),

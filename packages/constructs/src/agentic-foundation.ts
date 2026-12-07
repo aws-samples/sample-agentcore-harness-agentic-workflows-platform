@@ -82,11 +82,14 @@ export class AgenticFoundation extends Construct {
   public readonly workflow: AgenticWorkflow;
   public readonly scheduler: WorkflowScheduler;
   public readonly observability: ObservabilityPack;
+  /** The workload's data retention posture, for sibling constructs. */
+  public readonly removalPolicy: RemovalPolicy;
 
   constructor(scope: Construct, id: string, props: AgenticFoundationProps) {
     super(scope, id);
 
     const removalPolicy = props.removalPolicy ?? RemovalPolicy.RETAIN;
+    this.removalPolicy = removalPolicy;
 
     // One CMK per workload, rotation on.
     this.encryptionKey = new kms.Key(this, 'Key', {
@@ -194,6 +197,7 @@ export class AgenticFoundation extends Construct {
       table: this.table,
       artifactsBucket: this.artifactsBucket,
       workers,
+      removalPolicy,
       ...(planner ? { planner } : {}),
       ...(props.modelCatalog ? { modelCatalog: props.modelCatalog } : {}),
       ...(props.maxConcurrency !== undefined

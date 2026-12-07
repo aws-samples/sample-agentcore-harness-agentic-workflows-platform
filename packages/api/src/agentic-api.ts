@@ -210,7 +210,8 @@ export class AgenticApi extends Construct {
     foundation.scheduler.grantManageSchedules(this.routerFunction);
     this.plannerJobFunction.grantInvoke(this.routerFunction);
     // Model-id verification on org settings saves (D-20): list-only, and
-    // these Bedrock list actions do not support resource scoping.
+    // these Bedrock list actions do not support resource scoping
+    // (accepted limitation, D-38).
     this.routerFunction.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['bedrock:ListFoundationModels', 'bedrock:ListInferenceProfiles'],
@@ -281,6 +282,28 @@ export class AgenticApi extends Construct {
         maxAge: Duration.hours(1),
       },
     });
+    // Access logs on the default stage (L1 escape hatch: createDefaultStage
+    // false + addStage would leave httpApi.url/defaultStage undefined).
+    // HTTP APIs write through the API Gateway service-linked role. Request
+    // metadata only: headers and tokens are never logged.
+    const accessLogs = new logs.LogGroup(this, 'HttpAccessLogs', {
+      retention: logs.RetentionDays.THREE_MONTHS,
+      removalPolicy: foundation.removalPolicy,
+    });
+    (this.httpApi.defaultStage!.node.defaultChild as apigwv2.CfnStage).accessLogSettings = {
+      destinationArn: accessLogs.logGroupArn,
+      format: JSON.stringify({
+        requestId: '$context.requestId',
+        ip: '$context.identity.sourceIp',
+        requestTime: '$context.requestTime',
+        httpMethod: '$context.httpMethod',
+        routeKey: '$context.routeKey',
+        status: '$context.status',
+        protocol: '$context.protocol',
+        responseLength: '$context.responseLength',
+        integrationError: '$context.integrationErrorMessage',
+      }),
+    };
     // Explicit methods, deliberately NOT ANY: an ANY route captures the
     // browser's OPTIONS preflight and the JWT authorizer 401s it (preflights
     // carry no token), which surfaces as "Failed to fetch" in the SPA.

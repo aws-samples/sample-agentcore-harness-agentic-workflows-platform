@@ -1,8 +1,13 @@
 #!/usr/bin/env node
-import { App, RemovalPolicy } from 'aws-cdk-lib';
+import { App, Aspects, RemovalPolicy } from 'aws-cdk-lib';
+import { AwsSolutionsChecks } from 'cdk-nag';
 import { MarketingWorkflowStack } from '../lib/marketing-workflow-stack';
 
 const app = new App();
+// cdk-nag AwsSolutions rules on every synth; reports land in
+// cdk.out/AwsSolutions-*-NagReport.csv. Intentional patterns carry
+// path-scoped suppressions in lib/nag-suppressions.ts (D-38).
+Aspects.of(app).add(new AwsSolutionsChecks());
 
 const modelId =
   (app.node.tryGetContext('modelId') as string | undefined) ??

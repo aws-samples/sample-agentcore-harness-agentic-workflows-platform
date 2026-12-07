@@ -106,7 +106,8 @@ export class MemoryJanitor extends Construct {
     isComplete.addToRolePolicy(
       new iam.PolicyStatement({
         // ListMemories is a list operation and does not support
-        // resource-level scoping — '*' is as tight as this one gets.
+        // resource-level scoping — '*' is as tight as this one gets
+        // (accepted limitation, D-38).
         actions: ['bedrock-agentcore:ListMemories'],
         resources: ['*'],
       }),
