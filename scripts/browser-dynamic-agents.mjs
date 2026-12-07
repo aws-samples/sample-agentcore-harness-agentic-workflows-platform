@@ -35,6 +35,13 @@
  *            "Choose tools" placeholder in PlanEditor and the promote modal
  *            (cancelled, R-4), and the tables fitting with the drawer open
  *            (R-5). Not part of PHASE=all.
+ *   toolcalls — admin, existing workflow (D-37): Run now (or check RUN_ID),
+ *            then check every task record has toolCalls, the run detail
+ *            "Tool calls (all attempts)" counts, the adherence line for
+ *            dynamic and catalog agents with a tools list (none for system
+ *            agents or the report), the promote modal's tool calls on a
+ *            replanned run (cancelled), and, with LEGACY_RUN_ID, that a run
+ *            from before D-37 shows "—". Not part of PHASE=all.
  *
  * Every phase fails on browser console errors. The workflow is left in place
  * (named "dyn-ui replan …"); no schedule is created.
@@ -482,6 +489,214 @@ async function phaseReplan(browser) {
   }
 }
 
+// Mirrors of the web app's pure helpers (packages/webapp/src/toolCalls.ts),
+// so the check states what the page should show independently of it.
+const normalizeTool = (name) => (name.includes('___') ? name.slice(name.lastIndexOf('___') + 3) : name);
+const toolCallsText = (toolCalls) =>
+  toolCalls === undefined
+    ? 'not recorded'
+    : toolCalls.length === 0
+      ? 'none'
+      : toolCalls
+          .map((e) => `${e.name} ${e.calls}${e.errors > 0 ? ` (${e.errors} failed)` : ''}`)
+          .join(', ');
+function expectedAdherence(toolCalls, toolsList) {
+  if (toolCalls === undefined || toolsList === undefined) return 'not-checked';
+  const allowed = new Set(toolsList.map(normalizeTool));
+  const outside = [
+    ...new Set(
+      toolCalls
+        .filter((e) => e.calls > 0)
+        .map((e) => normalizeTool(e.name))
+        .filter((name) => !allowed.has(name) && name !== 'retrieve_context'),
+    ),
+  ].sort();
+  return outside.length > 0 ? `Outside its tools list: ${outside.join(', ')}` : 'Within its tools list';
+}
+function mergeCalls(lists) {
+  const recorded = lists.filter((list) => list !== undefined);
+  if (recorded.length === 0) return undefined;
+  const totals = new Map();
+  for (const e of recorded.flat()) {
+    const t = totals.get(e.name) ?? { name: e.name, calls: 0, errors: 0 };
+    t.calls += e.calls;
+    t.errors += e.errors;
+    totals.set(e.name, t);
+  }
+  return [...totals.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** [first cell text, tool-calls cell text, adherence line stacked] per Tasks row. */
+async function toolCallCells(page) {
+  return page.evaluate(() => {
+    const table = [...document.querySelectorAll('table')].find((t) =>
+      (t.querySelector('thead')?.textContent ?? '').includes('Tool calls (all attempts)'),
+    );
+    if (!table) return null;
+    const headers = [...table.querySelectorAll('thead th')].map((th) => th.textContent ?? '');
+    const index = headers.findIndex((text) => text.includes('Tool calls (all attempts)'));
+    return [...table.querySelectorAll('tbody tr')].map((tr) => {
+      const cells = [...tr.querySelectorAll('td')];
+      const cell = cells[index];
+      // Whether the adherence line sits below the counts (null without one).
+      const counts = cell?.querySelector('.break-anywhere')?.getBoundingClientRect();
+      const line = cell?.querySelector('small')?.getBoundingClientRect();
+      const stacked = counts && line ? line.top >= counts.bottom - 1 : null;
+      return [cells[0]?.textContent ?? '', cell?.textContent ?? '', stacked];
+    });
+  });
+}
+
+/**
+ * R-6 (D-37) on an existing workflow: Run now (unless RUN_ID is set), then
+ * check every task record carries toolCalls, the run detail column shows the
+ * counts and, for dynamic and catalog agents with a tools list, the
+ * adherence line (none for system agents or the report); on a replanned run
+ * the promote modal shows the same (cancelled). LEGACY_RUN_ID, when set, is
+ * a run from before D-37 whose cells must read "—". Promotes nothing.
+ */
+async function phaseToolCalls(browser) {
+  console.log('PHASE toolcalls (admin)');
+  const session = await openSession(browser, 'admin toolcalls');
+  const { page } = session;
+  const settingsJson = captureJson(page, (path) => path === '/settings');
+  try {
+    await signIn(page, env('ADMIN_USER'), env('ADMIN_PASSWORD'), 'admin');
+    if (!ids.runId) {
+      await page.goto(`${APP_URL}/workflows/${ids.workflowId}`, { waitUntil: 'networkidle' });
+      await page.getByRole('button', { name: 'Run now' }).waitFor({ timeout: 20_000 });
+      const runHrefs = async () =>
+        page.locator('a[href^="/runs/"]').evaluateAll((links) => links.map((a) => a.getAttribute('href')));
+      const before = new Set(await runHrefs());
+      await page.getByRole('button', { name: 'Run now' }).click();
+      await page.getByText('Run started', { exact: false }).waitFor({ timeout: 15_000 });
+      let href;
+      for (let waited = 0; !href && waited < 90_000; waited += 3_000) {
+        await page.waitForTimeout(3_000);
+        href = (await runHrefs()).find((candidate) => !before.has(candidate));
+      }
+      if (!href) throw new Error('The new run did not appear in the runs list.');
+      ids.runId = href.split('/').pop();
+      console.log(`RUN_ID=${ids.runId}`);
+    }
+    const runJson = captureJson(page, (path) => path === `/runs/${ids.runId}`);
+    await page.goto(`${APP_URL}/runs/${ids.runId}`, { waitUntil: 'networkidle' });
+    console.log(`   waiting up to ${RUN_TIMEOUT_MS / 60_000} min for the run…`);
+    await page
+      .getByText(/All tasks finished|Finished with partial results|Run failed/)
+      .first()
+      .waitFor({ timeout: RUN_TIMEOUT_MS });
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.getByText('Tool calls (all attempts)').first().waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(2_000);
+
+    const run = runJson.value?.run;
+    const tasks = runJson.value?.tasks ?? [];
+    const settings = settingsJson.value;
+    check('run reached a final state', ['succeeded', 'partial', 'failed'].includes(run?.status), run?.status);
+    const dynamicByName = new Map((run?.dynamicAgents ?? []).map((a) => [a.name, a]));
+    const systemNames = new Set((settings?.agents ?? []).map((a) => a.name));
+    const catalog = (settings?.dynamicAgentCatalog ?? []).filter((row) => row.status === 'active');
+    const kindOf = (taskId) => {
+      if (taskId === '__report') return { kind: 'report' };
+      const worker = run?.taskWorkers?.[taskId];
+      if (dynamicByName.has(worker)) return { kind: 'dynamic', worker, tools: dynamicByName.get(worker).tools };
+      if (systemNames.has(worker)) return { kind: 'system', worker };
+      const row = catalog.find((entry) => entry.name === worker);
+      return row ? { kind: 'catalog', worker, tools: row.tools } : { kind: 'system', worker };
+    };
+    const cells = (await toolCallCells(page)) ?? [];
+    check('run detail: "Tool calls (all attempts)" column', cells.length > 0, `${cells.length} rows`);
+    ids.tasks = {};
+    for (const task of tasks) {
+      const { kind, worker, tools } = kindOf(task.taskId);
+      ids.tasks[task.taskId] = { worker: worker ?? 'report_generator', kind, toolCalls: task.toolCalls ?? null };
+      check(`task ${task.taskId} (${kind}): record has toolCalls`, Array.isArray(task.toolCalls), toolCallsText(task.toolCalls));
+      const row = cells.find(([first]) =>
+        task.taskId === '__report' ? first.trim() === 'report' : first.startsWith(task.taskId),
+      );
+      const cell = row?.[1] ?? '';
+      const label = task.toolCalls ? toolCallsText(task.toolCalls) : '—';
+      check(`run detail ${task.taskId}: counts shown`, cell.startsWith(label), cell);
+      const adherence = kind === 'dynamic' || kind === 'catalog' ? expectedAdherence(task.toolCalls, tools) : 'not-checked';
+      ids.tasks[task.taskId].adherence = adherence;
+      check(
+        `run detail ${task.taskId}: adherence ${adherence === 'not-checked' ? 'not shown' : 'shown'}`,
+        adherence === 'not-checked'
+          ? !/tools list/.test(cell)
+          : cell.includes(adherence),
+        `${kind}; tools list ${tools === undefined ? 'none' : JSON.stringify(tools)}`,
+      );
+      if (adherence !== 'not-checked') {
+        check(`run detail ${task.taskId}: adherence line sits under the counts`, row?.[2] === true);
+      }
+    }
+    await page.locator('table').filter({ hasText: 'Tool calls (all attempts)' }).first().scrollIntoViewIfNeeded();
+    await shot(page, 'run-detail-tool-calls');
+
+    const promote = page.getByRole('button', { name: 'Promote' });
+    if (run?.replanned && (await promote.count()) > 0) {
+      const agentRow = page.locator('tr').filter({ has: promote }).first();
+      const rowText = (await agentRow.textContent()) ?? '';
+      const agent = [...dynamicByName.values()].find((a) => rowText.includes(a.name));
+      if (!agent) throw new Error('The Promote row names no generated agent.');
+      await agentRow.getByRole('button', { name: 'Promote' }).click();
+      const modal = page.getByRole('dialog');
+      await modal.getByText('Promote to the dynamic agent catalog').waitFor({ timeout: 10_000 });
+      const modalText = (await modal.textContent()) ?? '';
+      const used = tasks.filter((t) => run.taskWorkers?.[t.taskId] === agent.name);
+      const merged = mergeCalls(used.map((t) => t.toolCalls));
+      const adherence = expectedAdherence(merged, agent.tools);
+      ids.promoteModal = { agent: agent.name, tasks: used.map((t) => t.taskId), merged, adherence };
+      check('promote modal: "Tool calls in this run" field', modalText.includes('Tool calls in this run'), agent.name);
+      check(
+        'promote modal: tasks named, every attempt',
+        modalText.includes(`Tasks ${used.map((t) => t.taskId).join(', ')}, every attempt.`),
+      );
+      check('promote modal: merged counts', modalText.includes(toolCallsText(merged)), toolCallsText(merged));
+      check(
+        'promote modal: adherence',
+        adherence === 'not-checked' ? !/(Within|Outside) its tools list/.test(modalText) : modalText.includes(adherence),
+        adherence,
+      );
+      await shot(page, 'promote-modal-tool-calls');
+      await modal.getByRole('button', { name: 'Cancel' }).click();
+    } else if (run?.replanned) {
+      check('promote modal: replanned run shows a Promote control', false, 'no Promote control');
+    } else {
+      // Only a replanned run lists generated agents to promote.
+      console.log('  SKIP promote modal: static run');
+    }
+
+    const legacy = process.env.LEGACY_RUN_ID;
+    if (legacy) {
+      const legacyJson = captureJson(page, (path) => path === `/runs/${legacy}`);
+      await page.goto(`${APP_URL}/runs/${legacy}`, { waitUntil: 'networkidle' });
+      await page.getByText('Tool calls (all attempts)').first().waitFor({ timeout: 20_000 });
+      await page.waitForTimeout(2_000);
+      const legacyTasks = legacyJson.value?.tasks ?? [];
+      const legacyCells = (await toolCallCells(page)) ?? [];
+      check(
+        'legacy run: task records have no toolCalls',
+        legacyTasks.length > 0 && legacyTasks.every((t) => t.toolCalls === undefined),
+        `${legacyTasks.length} tasks`,
+      );
+      check(
+        'legacy run: every tool-calls cell reads "—"',
+        legacyCells.length === legacyTasks.length && legacyCells.every(([, cell]) => cell.trim() === '—'),
+        legacyCells.map(([, cell]) => cell).join(' | '),
+      );
+      await shot(page, 'legacy-run-detail');
+    }
+  } catch (error) {
+    await shot(page, 'FAILURE');
+    check('toolcalls phase completed', false, error.message.split('\n')[0]);
+  } finally {
+    reportConsole(session);
+    await session.context.close();
+  }
+}
+
 async function phaseReview(browser) {
   console.log('PHASE review (admin)');
   const session = await openSession(browser, 'admin review');
@@ -608,7 +823,11 @@ try {
     if (!ids.workflowId) throw new Error('Set WORKFLOW_ID for PHASE=replan.');
     await phaseReplan(browser);
   }
-  if (!['plan', 'replan'].includes(PHASE) && (!ids.workflowId || !ids.runId)) {
+  if (PHASE === 'toolcalls') {
+    if (!ids.workflowId) throw new Error('Set WORKFLOW_ID for PHASE=toolcalls.');
+    await phaseToolCalls(browser);
+  }
+  if (!['plan', 'replan', 'toolcalls'].includes(PHASE) && (!ids.workflowId || !ids.runId)) {
     throw new Error('Set WORKFLOW_ID and RUN_ID (or run PHASE=all).');
   }
   if (PHASE === 'all' || PHASE === 'review') await phaseReview(browser);
