@@ -168,23 +168,23 @@ The gateway turns each target's tools into MCP tools named `<target-name>___<too
 
 ### Put tools on a second gateway
 
-Use a second gateway for tools that only some agents may reach, such as internal sources (knowledge bases, Jira, Confluence, Slack). Isolation works per gateway: an agent either has the gateway attached or it does not. The manifest loader already resolves named gateways, so no platform construct code changes. The steps below use `internal-source` as the gateway name; the reference workload's gateway is `marketing-tools`, bound as `default`.
+Use a second gateway for tools that only some agents may reach, such as internal sources (knowledge bases, Jira, Confluence, Slack). Isolation works per gateway: an agent either has the gateway attached or it does not. The manifest loader already resolves named gateways, so no platform construct code changes. The steps below use `additional-gateway` as the gateway name; the reference workload's gateway is `marketing-tools`, bound as `default`.
 
 1. **Create or import the gateway in the workload stack.** It must use the IAM authorizer, like the default gateway: harnesses call gateways with SigV4 (`bedrock-agentcore:InvokeGateway`), so a gateway with a JWT inbound authorizer (Cognito or another OAuth provider) rejects them.
    - **New gateway (preferred).** Define it in CDK so the gateway and its targets stay in code (D-10), then add targets to it exactly as for the default gateway:
 
      ```ts
-     const internalGateway = new agentcore.Gateway(this, 'InternalGateway', {
-       gatewayName: 'internal-source',
+     const additionalGateway = new agentcore.Gateway(this, 'AdditionalGateway', {
+       gatewayName: 'additional-gateway',
        authorizerConfiguration: new agentcore.IamAuthorizer(),
      });
      ```
 
-   - **Existing gateway created outside this stack.** Import it with `agentcore.Gateway.fromGatewayAttributes(this, 'InternalGateway', { gatewayArn, gatewayId, gatewayName, role })`, passing the values in through CDK context rather than hard-coding them. Its targets and its service role's permissions are then managed outside this repository.
+   - **Existing gateway created outside this stack.** Import it with `agentcore.Gateway.fromGatewayAttributes(this, 'AdditionalGateway', { gatewayArn, gatewayId, gatewayName, role })`, passing the values in through CDK context rather than hard-coding them. Its targets and its service role's permissions are then managed outside this repository.
 2. **Bind it by name** in the stack's `loadWorkloadManifest` call. The key is the name `workload.yaml` uses. An unknown name fails synth and lists the names the stack provides.
 
    ```ts
-   { gateways: { default: gateway.gatewayArn, 'internal-source': internalGateway.gatewayArn } }
+   { gateways: { default: gateway.gatewayArn, 'additional-gateway': additionalGateway.gatewayArn } }
    ```
 
 3. **Attach it to agents** in `workload.yaml` as an extra `gateway` entry, listing that gateway's tool names:
@@ -194,13 +194,13 @@ Use a second gateway for tools that only some agents may reach, such as internal
      tools:
        - gateway: default
          allowedTools: [tavily_search]
-       - gateway: internal-source
-         allowedTools: [policy_search]   # exact tool names on internal-source
+       - gateway: additional-gateway
+         allowedTools: [policy_search]   # exact tool names on additional-gateway
    ```
 
    `HarnessAgent` renders each gateway entry as its own harness tool and grants `bedrock-agentcore:InvokeGateway` on that gateway's ARN only. Always list the tool names: the worker catalog the planner reads, plan validation and the Settings badges come from `allowedTools`. An entry without them shows a generic `gateway` badge, and the planner cannot assign those tools to tasks by name. The planner itself needs no gateway, because it plans from the worker catalog and never calls tools.
 4. **Decide whether dynamic agents get it.** In the reference workload `dynamic_agent` attaches only the default gateway.
-   - Leave `internal-source` off `dynamic_agent` to limit internal data to system agents, whose prompts are reviewed in code. Describe the internal-data capability in those agents' `description`, so the planner routes such steps to them.
+   - Leave `additional-gateway` off `dynamic_agent` to limit internal data to system agents, whose prompts are reviewed in code. Describe the internal-data capability in those agents' `description`, so the planner routes such steps to them.
    - Add it to `dynamic_agent` (with the tool names in its `allowedTools`) to give every planner-defined agent access. That includes agents a `replan-each-run` workflow creates on a schedule without review, an accepted risk recorded in D-34.
 
    Record the choice in `docs/decisions.md`.
