@@ -8,8 +8,9 @@
  *
  * IAM posture: the router can start the ONE interpreter,
  * manage schedules in the ONE group passing the ONE fixed role, presign
- * bucket reads, and invoke the planner-job Lambda. The planner-job can
- * invoke the ONE planner harness. Nothing here can create infrastructure.
+ * bucket reads, and invoke the planner-job Lambda (and the foundation's
+ * deck job, when deployed). The planner-job can invoke the ONE planner
+ * harness. Nothing here can create infrastructure.
  */
 import * as path from 'node:path';
 import { existsSync } from 'node:fs';
@@ -22,7 +23,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import { Construct } from 'constructs';
-import { AgenticFoundation, HarnessAgent } from '@agentic-platform/constructs';
+import { AgenticFoundation, DeckJob, HarnessAgent } from '@agentic-platform/constructs';
 
 export interface AgenticApiProps {
   readonly foundation: AgenticFoundation;
@@ -39,6 +40,12 @@ export interface AgenticApiProps {
    * heavyweight brief-writing prompt, model, and token cap.
    */
   readonly reportChat?: HarnessAgent;
+  /**
+   * Deck job behind POST /runs/{runId}/decks (D-39). Default: the
+   * foundation's, present when the workload declares a `deck_generator`
+   * agent. Without one the deck routes report the feature disabled.
+   */
+  readonly deckJob?: DeckJob;
   /** CORS origins for the SPA. Default: ['*'] (tighten per deployment). */
   readonly corsOrigins?: string[];
   /** Default: DESTROY — the pool holds demo users, not business data. */
@@ -210,6 +217,16 @@ export class AgenticApi extends Construct {
     // invokes ONLY the dedicated report_chat harness (D-12 grant shape).
     if (reportChat) {
       reportChat.grantInvoke(this.routerFunction);
+    }
+    // Slide decks (D-39): the router only starts the deck job (async
+    // invoke); the job alone invokes the deck_generator harness.
+    const deckJob = props.deckJob ?? foundation.deckJob;
+    if (deckJob) {
+      deckJob.grantInvoke(this.routerFunction);
+      this.routerFunction.addEnvironment(
+        'DECK_JOB_FUNCTION_NAME',
+        deckJob.function.functionName,
+      );
     }
     // Zombie-run reconciliation (D-15): read-only on this SM's executions.
     foundation.workflow.stateMachine.grantExecution(

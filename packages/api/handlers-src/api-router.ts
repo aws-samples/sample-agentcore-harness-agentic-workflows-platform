@@ -3,7 +3,8 @@
  *
  * One thin dispatch over pure helpers. Runtime AWS surface: DynamoDB, S3 presign, StartExecution on the one interpreter,
  * Scheduler CRUD in the one schedule group with the one fixed role, and
- * async-invoke of the planner-job Lambda. No control-plane calls.
+ * async-invoke of the planner-job and deck-job Lambdas. No control-plane
+ * calls.
  */
 import {
   BatchWriteCommand,
@@ -36,6 +37,7 @@ import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import { randomUUID } from 'node:crypto';
 import {
   AGENT_CATALOG_PK,
+  DECK_JOB_STALE_MINUTES,
   DYNAMIC_AGENT_NAME,
   LIST_INDEX_NAME,
   RESERVED_AGENT_NAMES,
@@ -83,6 +85,7 @@ import {
   artifactKeyBelongsToRun,
   isValidScheduleExpression,
   validateChatReport,
+  validateCreateDeck,
   validateCreateWorkflow,
   validatePutAgentConfig,
   validatePutCatalogAgent,
@@ -136,6 +139,10 @@ export async function handler(event: HttpEvent): Promise<HttpResponse> {
         return await chatAboutReport(match.params.runId!, event);
       case 'putReport':
         return await putReport(match.params.runId!, event);
+      case 'listDecks':
+        return await listDecks(match.params.runId!);
+      case 'createDeck':
+        return await createDeck(match.params.runId!, event);
       case 'getSettings':
         return await getSettings(event);
       case 'putAgentConfig':
@@ -1422,6 +1429,166 @@ async function putReport(runId: string, event: HttpEvent): Promise<HttpResponse>
     reportArtifactKey: artifactKey,
     reportVersions: [...versions, entry],
   });
+}
+
+// ── Slide decks (D-39) ──────────────────────────────────────────────────────
+
+function deckFeatureEnabled(): boolean {
+  return Boolean(process.env.DECK_JOB_FUNCTION_NAME);
+}
+
+function publicDeck(item: Record<string, unknown>): Record<string, unknown> {
+  const { pk: _pk, sk: _sk, entity: _entity, ...deck } = item;
+  return deck;
+}
+
+/**
+ * Every deck built for this run, one per report version, plus whether the
+ * feature is deployed (the web app hides its button when it is not). Reads
+ * are open to every signed-in user, matching getRun.
+ */
+async function listDecks(runId: string): Promise<HttpResponse> {
+  const tableName = requireEnv('TABLE_NAME');
+  const run = await ddb.send(
+    new GetCommand({ TableName: tableName, Key: tableKeys.run(runId) }),
+  );
+  if (!run.Item) {
+    return notFound(`run ${runId}`);
+  }
+  const decks = await ddb.send(
+    new QueryCommand({
+      TableName: tableName,
+      KeyConditionExpression: 'pk = :pk AND begins_with(sk, :sk)',
+      ExpressionAttributeValues: { ':pk': `RUN#${runId}`, ':sk': 'DECK#' },
+    }),
+  );
+  return json(200, {
+    enabled: deckFeatureEnabled(),
+    decks: (decks.Items ?? [])
+      .map(publicDeck)
+      .sort((a, b) => Number(a.version) - Number(b.version)),
+  });
+}
+
+/**
+ * Start building a slide deck from one report version (POST
+ * /runs/{runId}/decks { version }). Async 202 + poll: the deck job invokes
+ * the deck_generator harness, which outlasts the router's 29s budget.
+ *
+ * Idempotent per version: a conditional put only replaces a missing,
+ * failed, or abandoned (stale pending/running) record, so concurrent clicks
+ * share one job and a succeeded deck is returned as-is (200). Spend is
+ * therefore capped at one successful deck per report version, which is why
+ * any signed-in user may request one, like report chat.
+ */
+async function createDeck(runId: string, event: HttpEvent): Promise<HttpResponse> {
+  const functionName = process.env.DECK_JOB_FUNCTION_NAME;
+  if (!functionName) {
+    return json(503, {
+      error:
+        'slide decks are not enabled for this deployment — add an agent named "deck_generator" to the workload',
+    });
+  }
+  const validated = validateCreateDeck(parseBody(event));
+  if (!validated.ok) {
+    return badRequest(validated.error);
+  }
+  const { version } = validated.value;
+  const tableName = requireEnv('TABLE_NAME');
+  const run = await ddb.send(
+    new GetCommand({ TableName: tableName, Key: tableKeys.run(runId) }),
+  );
+  if (!run.Item) {
+    return notFound(`run ${runId}`);
+  }
+  if (typeof run.Item.reportArtifactKey !== 'string') {
+    return json(409, {
+      error:
+        'this run has no report yet — a deck can be generated once the run finishes with a report',
+    });
+  }
+  if (!reportVersionsOf(run.Item).some((entry) => entry.version === version)) {
+    return notFound(`report version ${version} of run ${runId}`);
+  }
+
+  const jobId = randomUUID();
+  const item = {
+    ...tableKeys.deck(runId, version),
+    entity: 'DECK',
+    runId,
+    version,
+    jobId,
+    status: 'pending',
+    requestedBy: callerId(event) ?? 'unknown',
+    createdAt: nowIso(),
+  };
+  const staleBefore = new Date(
+    Date.now() - DECK_JOB_STALE_MINUTES * 60_000,
+  ).toISOString();
+  const created = await ddb
+    .send(
+      new PutCommand({
+        TableName: tableName,
+        Item: item,
+        ConditionExpression:
+          'attribute_not_exists(pk) OR #status = :failed OR (#status IN (:pending, :running) AND createdAt < :stale)',
+        ExpressionAttributeNames: { '#status': 'status' },
+        ExpressionAttributeValues: {
+          ':failed': 'failed',
+          ':pending': 'pending',
+          ':running': 'running',
+          ':stale': staleBefore,
+        },
+      }),
+    )
+    .then(() => true)
+    .catch((error: unknown) => {
+      if (isConditionalCheckFailed(error)) {
+        return false;
+      }
+      throw error;
+    });
+  if (!created) {
+    // A live or finished deck already exists for this version: return it.
+    const existing = await ddb.send(
+      new GetCommand({ TableName: tableName, Key: tableKeys.deck(runId, version) }),
+    );
+    return json(200, { deck: publicDeck(existing.Item ?? {}) });
+  }
+
+  try {
+    await lambda.send(
+      new InvokeCommand({
+        FunctionName: functionName,
+        InvocationType: 'Event',
+        Payload: JSON.stringify({ runId, version, jobId }),
+      }),
+    );
+  } catch (error) {
+    console.error('createDeck: could not start the deck job', { runId, version, error });
+    // Leave a retryable record rather than a pending one nobody will run.
+    await ddb
+      .send(
+        new UpdateCommand({
+          TableName: tableName,
+          Key: tableKeys.deck(runId, version),
+          UpdateExpression: 'SET #status = :failed, #error = :error, finishedAt = :now',
+          ConditionExpression: 'jobId = :jobId',
+          ExpressionAttributeNames: { '#status': 'status', '#error': 'error' },
+          ExpressionAttributeValues: {
+            ':failed': 'failed',
+            ':error': 'the deck job could not be started — please try again',
+            ':now': nowIso(),
+            ':jobId': jobId,
+          },
+        }),
+      )
+      .catch((recordError: unknown) => {
+        console.error('createDeck: could not record the failure', { runId, version, recordError });
+      });
+    return json(502, { error: 'the deck job could not be started — please try again' });
+  }
+  return json(202, { deck: publicDeck(item) });
 }
 
 function publicWorkflow(item: Record<string, unknown>): Record<string, unknown> {

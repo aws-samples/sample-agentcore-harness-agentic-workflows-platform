@@ -46,6 +46,7 @@ import {
   type ProposedEdit,
   type ReportVersion,
 } from '../api';
+import { deckButtonLabel } from '../deck';
 import { formatDateTime } from '../format';
 import {
   describeDiff,
@@ -58,6 +59,7 @@ import {
   type Hunk,
 } from '../reportDiff';
 import { useShell } from '../shell/AppShell';
+import { useDeck } from './useDeck';
 import Markdown from './Markdown';
 
 /**
@@ -210,6 +212,10 @@ export default function ReportWorkspace(props: ReportWorkspaceProps) {
   /** Sections drafted so far while an edit proposal streams; null = not drafting. */
   const [drafting, setDrafting] = useState<string[] | null>(null);
 
+  // Slide deck for the version on screen (D-39). Waits for the report to
+  // load so the button tracks the version actually displayed.
+  const deck = useDeck(runId, loaded ? loaded.version : null);
+  const [dismissedDeckWarnings, setDismissedDeckWarnings] = useState<string | null>(null);
   // Proposal review (in the report pane)
   const [review, setReview] = useState<Review | null>(null);
   const reviewTopRef = useRef<HTMLDivElement>(null);
@@ -534,6 +540,19 @@ export default function ReportWorkspace(props: ReportWorkspaceProps) {
               >
                 Download .md
               </Button>
+              {deck.state.kind !== 'hidden' && (
+                <Button
+                  iconName={deck.state.kind === 'download' ? 'download' : 'file'}
+                  loading={deck.busy || deck.state.kind === 'generating'}
+                  disabled={!loaded || editing}
+                  ariaLabel={`${deckButtonLabel(deck.state)} for report v${loaded?.version ?? ''}`}
+                  onClick={() =>
+                    void (deck.state.kind === 'download' ? deck.download() : deck.generate())
+                  }
+                >
+                  {deckButtonLabel(deck.state)}
+                </Button>
+              )}
               {canEdit && !editing && (
                 <Button
                   iconName="edit"
@@ -568,6 +587,39 @@ export default function ReportWorkspace(props: ReportWorkspaceProps) {
           </Alert>
         )}
         {loadError && <Alert type="error">{loadError}</Alert>}
+        {deck.actionError && (
+          <Alert type="error" dismissible onDismiss={deck.clearActionError}>
+            {deck.actionError}
+          </Alert>
+        )}
+        {deck.state.kind === 'retry' && (
+          <Alert type="warning" header="The slide deck could not be generated">
+            {deck.state.error}
+          </Alert>
+        )}
+        {deck.state.kind === 'download' &&
+          deck.state.warnings.length > 0 &&
+          dismissedDeckWarnings !== deck.state.artifactKey && (
+            <Alert
+              type="info"
+              dismissible
+              onDismiss={() =>
+                setDismissedDeckWarnings(
+                  deck.state.kind === 'download' ? deck.state.artifactKey : null,
+                )
+              }
+              header={`${deck.state.warnings.length} figure${deck.state.warnings.length === 1 ? '' : 's'} in the deck could not be matched to the report`}
+            >
+              Check {deck.state.warnings.length === 1 ? 'it' : 'them'} before presenting.
+              <ExpandableSection headerText="Show figures">
+                <ul>
+                  {deck.state.warnings.map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              </ExpandableSection>
+            </Alert>
+          )}
         {!loaded && !loadError && (
           <StatusIndicator type="loading">Loading report…</StatusIndicator>
         )}

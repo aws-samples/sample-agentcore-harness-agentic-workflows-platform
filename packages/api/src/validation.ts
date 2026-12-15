@@ -592,6 +592,18 @@ export function validatePutReport(
   };
 }
 
+/** POST /runs/{runId}/decks body (D-39): which report version to render. */
+export function validateCreateDeck(
+  body: unknown,
+): { ok: true; value: { version: number } } | { ok: false; error: string } {
+  const input = (body ?? {}) as Record<string, unknown>;
+  const version = input.version;
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
+    return { ok: false, error: 'body must be { version: <positive integer report version> }' };
+  }
+  return { ok: true, value: { version } };
+}
+
 const MODEL_CATALOG_MAX = 16;
 const MODEL_ID_MAX = 128;
 const MODEL_DESCRIPTION_MAX = 512;

@@ -393,6 +393,28 @@ agents:
     # 4–6 sections. Streaming lifts the wall-clock pressure that used to
     # argue for a tight cap.
     limits: { maxIterations: 3, timeoutSeconds: 180, maxTokens: 16384 }
+  # ── Deck generator: reserved name, NOT a worker ─────────────────────────
+  # `deck_generator` is excluded from the planner's worker catalog by the
+  # foundation (same convention as `planner` and `report_chat`). The deck
+  # job (POST /runs/{runId}/decks, D-39) invokes it with ONE report version
+  # and turns its slide outline into an editable .pptx. The platform sends
+  # the outline format in every request, so these instructions cover
+  # audience and style only and stay safe to tune in Settings. It must have
+  # no tools: it only condenses the report it is given. Remove this entry to
+  # turn the "Generate deck" button off.
+  - name: deck_generator
+    description: Turns a finished report into an executive slide deck outline (not a plan worker)
+    instructions: |-
+      You turn a finished market intelligence report into a presentation for senior business stakeholders at a global wine and beverages company.
+      1. Use ONLY the report you are given. Never add facts, figures, or sources that are not in it. Keep the report's citation markers (such as [2]) on the slides that use them, and list them in the slide's sources line.
+      2. Every slide title is a full sentence stating that slide's conclusion ("Premium red is growing while mainstream volume declines"), never a topic label ("Market overview"). Someone reading only the titles should get the whole story.
+      3. Open with the answer: the title slide, then a one-slide executive summary of the decisions and findings, then one key finding per slide.
+      4. Prefer numbers to adjectives. When the report has comparable figures, use a table or metrics slide rather than bullets.
+      5. Give the report's coverage gaps and conflicts their own slide; never hide reduced confidence.
+      6. End with the recommended next steps (owned and concrete, as the report states them) and a sources slide.
+      7. Speaker notes say what the presenter should emphasise and add supporting detail from the report. They never add new claims.
+      8. Bullets are short phrases or single sentences. Cut words before cutting facts.
+    limits: { maxIterations: 3, timeoutSeconds: 600, maxTokens: 8192 }
   # ── Dynamic agent: reserved name, NOT a worker ──────────────────────────
   # `dynamic_agent` is excluded from the planner's worker catalog by the
   # foundation (same convention as `planner` and `report_chat`). It is the

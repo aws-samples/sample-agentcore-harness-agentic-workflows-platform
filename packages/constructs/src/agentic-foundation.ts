@@ -21,11 +21,13 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as cr from 'aws-cdk-lib/custom-resources';
 import { Construct } from 'constructs';
 import {
+  DECK_GENERATOR_AGENT_NAME,
   DYNAMIC_AGENT_NAME,
   type CatalogModel,
   type HarnessConfigInput,
 } from '@agentic-platform/plan-schema';
 import { AgenticWorkflow, type AgenticWorkflowProps } from './agentic-workflow';
+import { DeckJob } from './deck-job';
 import { HarnessAgent } from './harness-agent';
 import { MemoryJanitor } from './memory-janitor';
 import { ObservabilityPack } from './observability';
@@ -35,11 +37,13 @@ import { WorkflowScheduler } from './workflow-scheduler';
  * Reserved agent names with platform roles. `planner` drafts plans;
  * `report_chat` serves the API's report chat; `dynamic_agent` (exported
  * from plan-schema) is the shared harness that runs planner-defined dynamic
- * agents with per-invocation prompt and model overrides. None is a worker.
+ * agents with per-invocation prompt and model overrides; `deck_generator`
+ * (also from plan-schema) turns a report version into a slide deck outline
+ * for the deck job (D-39). None is a worker.
  */
 export const PLANNER_AGENT_NAME = 'planner';
 export const REPORT_CHAT_AGENT_NAME = 'report_chat';
-export { DYNAMIC_AGENT_NAME };
+export { DECK_GENERATOR_AGENT_NAME, DYNAMIC_AGENT_NAME };
 
 export interface AgenticFoundationProps {
   /** Workload name (lowercase, hyphenated): tag value + dashboard prefix. */
@@ -98,6 +102,16 @@ export class AgenticFoundation extends Construct {
    * Not a worker: the planner never sees it in the catalog.
    */
   public readonly dynamicAgent?: HarnessAgent;
+  /**
+   * The reserved `deck_generator` agent, when declared: condenses one report
+   * version into a slide deck outline (D-39). Not a worker.
+   */
+  public readonly deckGenerator?: HarnessAgent;
+  /**
+   * The GenerateDeck job, present only with a deck_generator agent. The API
+   * router async-invokes it to build a .pptx from a report version.
+   */
+  public readonly deckJob?: DeckJob;
   public readonly workflow: AgenticWorkflow;
   public readonly scheduler: WorkflowScheduler;
   public readonly observability: ObservabilityPack;
@@ -222,6 +236,18 @@ export class AgenticFoundation extends Construct {
       }
       delete workers[DYNAMIC_AGENT_NAME];
     }
+    // Same convention for the deck generator: the deck job invokes it over
+    // a finished report, never as a plan task. It condenses only what it is
+    // given, so tools would be both useless and an exfiltration surface.
+    this.deckGenerator = this.agents[DECK_GENERATOR_AGENT_NAME];
+    if (this.deckGenerator) {
+      if (this.deckGenerator.config.tools.length > 0) {
+        throw new Error(
+          'agent "deck_generator" must declare no tools: it only condenses the report it is given into slides',
+        );
+      }
+      delete workers[DECK_GENERATOR_AGENT_NAME];
+    }
 
     this.workflow = new AgenticWorkflow(this, 'Workflow', {
       table: this.table,
@@ -242,6 +268,14 @@ export class AgenticFoundation extends Construct {
 
     this.seedAgentConfigs();
     this.seedWorkerCatalog();
+
+    if (this.deckGenerator) {
+      this.deckJob = new DeckJob(this, 'DeckJob', {
+        table: this.table,
+        artifactsBucket: this.artifactsBucket,
+        agent: this.deckGenerator,
+      });
+    }
 
     this.scheduler = new WorkflowScheduler(this, 'Scheduler', {
       stateMachine: this.workflow.stateMachine,

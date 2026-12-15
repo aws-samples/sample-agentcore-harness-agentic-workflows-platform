@@ -355,3 +355,55 @@ describe('AgenticApi with a dynamic_agent harness (D-34)', () => {
     expect(policies).not.toContain('lambda:CreateFunction');
   });
 });
+
+describe('AgenticApi with a deck_generator harness (D-39)', () => {
+  function synthWithDeck() {
+    const stack = new Stack(new App(), 'DeckApi');
+    const foundation = new AgenticFoundation(stack, 'Workload', {
+      workloadName: 'x',
+      defaultModelId: MODEL_ID,
+      agents: [
+        { name: 'planner', instructions: 'plan' },
+        { name: 'report_generator', instructions: 'brief' },
+        { name: 'report_chat', instructions: 'chat' },
+        { name: 'deck_generator', instructions: 'slides' },
+      ],
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    new AgenticApi(stack, 'Api', { foundation });
+    return Template.fromStack(stack);
+  }
+
+  const routerOf = (template: Template) =>
+    Object.values(template.findResources('AWS::Lambda::Function')).find((fn) =>
+      JSON.stringify(fn).includes('workflow/schedule/run/artifact routes'),
+    );
+  const routerPolicyOf = (template: Template) =>
+    JSON.stringify(
+      Object.values(template.findResources('AWS::IAM::Policy')).find((policy) =>
+        JSON.stringify(policy).includes('RouterFn'),
+      ),
+    );
+
+  it('lets the router start the deck job and tells it the function name', () => {
+    const template = synthWithDeck();
+    const policy = routerPolicyOf(template);
+    expect(policy).toContain('lambda:InvokeFunction');
+    expect(policy).toContain('WorkloadDeckJobFn');
+    expect(JSON.stringify(routerOf(template))).toContain('DECK_JOB_FUNCTION_NAME');
+  });
+
+  it('never lets the router invoke the deck harness itself', () => {
+    const template = synthWithDeck();
+    const harnesses = template.findResources('AWS::BedrockAgentCore::Harness');
+    const deckId = Object.entries(harnesses).find(
+      ([, res]) => (res as { Properties: { HarnessName: string } }).Properties.HarnessName === 'deck_generator',
+    )![0];
+    expect(routerPolicyOf(template)).not.toContain(deckId);
+  });
+
+  it('leaves the deck routes disabled without a deck_generator', () => {
+    const { template } = synth();
+    expect(JSON.stringify(routerOf(template))).not.toContain('DECK_JOB_FUNCTION_NAME');
+  });
+});

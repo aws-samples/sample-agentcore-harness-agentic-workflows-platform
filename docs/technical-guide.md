@@ -57,7 +57,7 @@ The platform is written once; each workload is stamped out from it via configura
 | Concern | What the workload provides |
 |---|---|
 | Stack composition | A `Stack` wiring the platform constructs together (e.g. `MarketingWorkflowStack`) |
-| Agent roster | `workload.yaml` (or TS configs): instructions, tools, memory, limits, thinking effort per agent. Three names are reserved and never become workers: `planner` (the planning harness), `report_chat` (grounded Q&A + section edits over a finished report, served by `POST /runs/{runId}/chat`) and `dynamic_agent` (the shared harness that runs planner-defined dynamic agents; memory forbidden; omit it to disable the feature) |
+| Agent roster | `workload.yaml` (or TS configs): instructions, tools, memory, limits, thinking effort per agent. Four names are reserved and never become workers: `planner` (the planning harness), `report_chat` (grounded Q&A + section edits over a finished report, served by `POST /runs/{runId}/chat`), `dynamic_agent` (the shared harness that runs planner-defined dynamic agents; memory forbidden; omit it to disable the feature) and `deck_generator` (turns one report version into a slide deck outline for the deck job; tools forbidden; omit it to hide the "Generate deck" button) |
 | Gateway + tool selection | Its own `agentcore.Gateway`, which catalog targets to attach, secret names, per-Lambda memory |
 | Secret prefix | Namespace like `marketing-workflow/` — drives IAM scoping for that workload's tool Lambdas |
 | Model choices | `defaultModelId`, optional planner model (`plannerModelId`), optional `modelCatalog` for per-task assignment |
@@ -283,6 +283,14 @@ Saves go through `PUT /runs/{runId}/report`: the generated `report.md` is never 
 
 Chat answers stream. The web app posts to `/chat/runs/{runId}/chat` on its own CloudFront distribution; that behavior fronts an **AWS_IAM Lambda Function URL** with Origin Access Control, running the same grounding code with response streaming and server-sent events — because API Gateway HTTP API buffers responses and caps integrations at 29s, too short for a section rewrite (D-30). The URL is never public (a NONE-auth URL is stripped by account guardrails within minutes — live finding); CloudFront signs origin requests, and the handler still verifies the Cognito id token itself before any AWS call. The function is read-only and can invoke only the `report_chat` harness. `AgenticApi` exposes `chatStreamFunctionUrl` for stacks to mount the same way; the buffered `POST /runs/{runId}/chat` route remains the SPA's fallback when no `chatStreamUrl` is configured.
 
+
+### Slide decks
+
+The report page's **Generate deck** button calls `POST /runs/{runId}/decks` with the report version on screen (D-39). The router writes a `DECK#v<n>` record in the run's partition and async-invokes the foundation's `GenerateDeck` Lambda, then returns 202; the page polls `GET /runs/{runId}/decks` every 4 s. The job reads that report version, invokes the `deck_generator` harness, and parses its answer: a plain-text outline in which every slide starts with `=== slide: <layout>` (title, section, bullets, table, metrics, comparison or sources) followed by `key: value` fields, `- ` bullets and `|` table rows. The parser and its limits (8–16 slides, at most 6 bullets, an 8×5 table, 110-character titles) live in `plan-schema/src/deck.ts`; validation issues name the slide and go back to the agent as one repair turn in the same session. The outline format is sent in the user message rather than the harness prompt, so an admin prompt override cannot break parsing.
+
+Code does all the layout: `lib/deck-render.ts` renders the validated deck with pptxgenjs on a 16:9 canvas, one function per layout, a footer with sources and page number, speaker notes from `notes`, and every colour and font in one `DECK_THEME` object. The job writes `deck.v<n>.pptx` and `deck.v<n>.json` next to the report and records the slide count plus warnings for any figure on a slide that does not appear in the report. The download reuses the presigned artifact URL route.
+
+There is one deck per report version: a conditional put only replaces a missing, failed or abandoned record, so repeated clicks share one job and a finished deck is returned as-is. Every job write is conditional on its `jobId` and the function has no async retries. The job may read report artifacts, write deck artifacts and invoke only the deck harness; the router may only start the job.
 
 ## Tests and smoke test
 

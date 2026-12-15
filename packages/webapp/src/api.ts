@@ -4,6 +4,7 @@
  */
 import type {
   CatalogAgentRecord,
+  DeckRecord,
   DynamicAgent,
   DynamicAgentChange,
   PlanDocument,
@@ -15,7 +16,7 @@ import { loadConfig } from './config';
 import type { CatalogAgentBody } from './dynamicAgents';
 import { readSseEvents } from './sse';
 
-export type { DynamicAgent, DynamicAgentChange, ToolCallCount };
+export type { DeckRecord, DynamicAgent, DynamicAgentChange, ToolCallCount };
 /** A promoted dynamic agent as GET /settings returns it (D-34). */
 export type CatalogAgent = CatalogAgentRecord;
 
@@ -506,6 +507,18 @@ export const api = {
       'GET',
       `/runs/${runId}/artifact-url?key=${encodeURIComponent(key)}`,
     ),
+  /**
+   * Slide decks for a run, one per report version (D-39), plus whether the
+   * deployment has the deck generator at all (the button hides when not).
+   */
+  listDecks: (runId: string) =>
+    request<{ enabled: boolean; decks: DeckRecord[] }>('GET', `/runs/${runId}/decks`),
+  /**
+   * Start building a deck from one report version. 202 starts a job; 200
+   * returns the deck that already exists (or is already being built).
+   */
+  createDeck: (runId: string, version: number) =>
+    request<{ deck: DeckRecord }>('POST', `/runs/${runId}/decks`, { version }),
   /**
    * Ask a question about a run's generated report. Stateless: send the whole
    * conversation (oldest first); the final turn must be the user's question.

@@ -146,6 +146,17 @@ report states that prominently instead of inventing one.
 version selector above the report to read any earlier version, including the
 generated original (v1), along with who saved each one and why.
 
+**Slide deck.** Click **Generate deck** next to **Download .md** to turn the
+version on screen into a PowerPoint deck for a business audience: a title
+slide, an executive summary, one finding per slide with tables and key
+figures where the report has them, coverage gaps, next steps and sources,
+with speaker notes. It takes a minute or two; the button shows progress and
+then becomes **Download .pptx**. Each report version has its own deck, so
+after you save an edit, switch to the new version and generate again. If any
+figure on a slide does not appear in the report, a note above the report
+lists them so you can check before presenting. The button is absent when
+the deployment has no `deck_generator` agent.
+
 ## 8. Ask the report a question
 
 Click the chat icon at the top right (or **Ask the report**) to open the

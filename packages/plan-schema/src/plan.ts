@@ -39,11 +39,18 @@ export const PlanReportSchema = z.object({
 /** The one pre-deployed harness every dynamic agent runs on. */
 export const DYNAMIC_AGENT_NAME = 'dynamic_agent';
 
+/**
+ * The reserved harness that turns a finished report into a slide deck
+ * outline (API deck job, D-39). Like report_chat, never a plan worker.
+ */
+export const DECK_GENERATOR_AGENT_NAME = 'deck_generator';
+
 /** Agent names a dynamic agent may never take (platform agents). */
 export const RESERVED_AGENT_NAMES = [
   'planner',
   'report_chat',
   DYNAMIC_AGENT_NAME,
+  DECK_GENERATOR_AGENT_NAME,
 ] as const;
 
 /** Worker-key shaped: snake_case, letter first, at most 40 characters. */

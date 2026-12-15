@@ -35,6 +35,7 @@ Built entirely from configuration over AWS CDK constructs: Amazon Bedrock AgentC
 6. Every task output is persisted to S3 with a task record (status, timing, token usage, and the tools the task called) in DynamoDB.
 7. A report harness assembles all task outputs into the final artifact. Failed tasks are recorded, their dependents skipped with a reason, and the report notes the gaps — partial results beat total failure.
 8. Readers can then chat with the report. A dedicated `report_chat` harness answers only from the report and the task outputs behind it; when asked for changes it proposes section-scoped edits that the reader accepts or keeps per section, and each save becomes a new report version — the generated original is never overwritten.
+9. Any report version can be exported as an editable PowerPoint deck. A dedicated `deck_generator` harness condenses the report into a slide outline, and code renders the slides, so layout stays consistent and figures are checked against the report.
 
 An administrator can promote a dynamic agent from a run or plan into the **dynamic agent catalog**, and later plans reuse it by name. Promotion writes a DynamoDB row; it deploys nothing.
 
