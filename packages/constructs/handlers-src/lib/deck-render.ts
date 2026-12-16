@@ -316,8 +316,7 @@ function renderTable(s: Slide, slide: SlideOf<'table'>): void {
   slideTitle(s, slide.title);
   slideMessage(s, slide.message);
   const box = bodyBox(Boolean(slide.message));
-  const dense = slide.rows.length > 6 || slide.columns.length > 4;
-  const fontSize = dense ? DECK_THEME.size.tableDense : DECK_THEME.size.table;
+  const layout = fitTable(slide.columns, slide.rows, CONTENT_W, box.h);
   const header: PptxGenJS.TableRow = slide.columns.map((column) => ({
     text: column,
     options: {
@@ -335,22 +334,81 @@ function renderTable(s: Slide, slide: SlideOf<'table'>): void {
       },
     })),
   );
-  const colW = slide.columns.map(() => CONTENT_W / slide.columns.length);
-  // Uniform rows sized to the body box, capped so short tables stay compact.
-  const rowH = Math.min(0.6, box.h / (slide.rows.length + 1));
   s.addTable([header, ...rows], {
     x: MARGIN,
     y: box.y,
     w: CONTENT_W,
-    colW,
-    rowH,
+    colW: layout.colW,
+    rowH: layout.rowH,
     fontFace: DECK_THEME.fontFace,
-    fontSize,
+    fontSize: layout.fontSize,
     valign: 'middle',
-    margin: 0.08,
+    margin: TABLE_CELL_MARGIN,
     border: { type: 'solid', color: DECK_THEME.colors.rule, pt: 0.5 },
     autoPage: false,
   });
+}
+
+/** Inner padding of a table cell, inches. */
+const TABLE_CELL_MARGIN = 0.08;
+/** Calibri's average glyph advance as a fraction of the font size (measured ~0.47). */
+const AVG_CHAR_EM = 0.5;
+const LINE_HEIGHT = 1.2;
+
+export interface TableLayout {
+  colW: number[];
+  rowH: number[];
+  fontSize: number;
+  /** Estimated rendered height, inches. */
+  height: number;
+}
+
+/**
+ * Size a table to its box. Renderers grow rows to fit wrapped text, so a
+ * table of long cells silently runs into the footer (live finding, D-39).
+ * Columns get width in proportion to their longest content (with a floor so
+ * short columns stay legible), then the font steps down until the estimated
+ * height fits; the smallest size is used if nothing fits.
+ */
+export function fitTable(
+  columns: string[],
+  rows: string[][],
+  width: number,
+  maxHeight: number,
+): TableLayout {
+  const weights = columns.map((column, index) => {
+    const longest = Math.max(column.length, ...rows.map((row) => (row[index] ?? '').length));
+    return Math.min(Math.max(longest, 10), 70);
+  });
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const floor = Math.min(1.3, width / columns.length);
+  let colW = weights.map((weight) => (weight / total) * width);
+  const deficit = colW.reduce((sum, w) => sum + Math.max(0, floor - w), 0);
+  if (deficit > 0) {
+    const spare = colW.reduce((sum, w) => sum + Math.max(0, w - floor), 0);
+    colW = colW.map((w) => (w < floor ? floor : w - ((w - floor) / spare) * deficit));
+  }
+  const sizes = [DECK_THEME.size.table, DECK_THEME.size.tableDense, 12, 11];
+  let layout: TableLayout | undefined;
+  for (const fontSize of sizes) {
+    const rowH = [columns, ...rows].map((row) => estimateRowHeight(row, colW, fontSize));
+    const height = rowH.reduce((sum, h) => sum + h, 0);
+    layout = { colW, rowH, fontSize, height };
+    if (height <= maxHeight) {
+      break;
+    }
+  }
+  return layout!;
+}
+
+function estimateRowHeight(row: string[], colW: number[], fontSize: number): number {
+  const charW = (AVG_CHAR_EM * fontSize) / 72;
+  const lines = row.map((cell, index) => {
+    const inner = Math.max(0.2, (colW[index] ?? 1) - 2 * TABLE_CELL_MARGIN);
+    const perLine = Math.max(1, Math.floor(inner / charW));
+    return Math.max(1, Math.ceil(cell.length / perLine));
+  });
+  return (Math.max(...lines) * fontSize * LINE_HEIGHT) / 72 + 2 * TABLE_CELL_MARGIN;
 }
 
 function renderMetrics(_context: RenderContext, s: Slide, slide: SlideOf<'metrics'>): void {

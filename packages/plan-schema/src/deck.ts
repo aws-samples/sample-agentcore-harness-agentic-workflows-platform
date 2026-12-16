@@ -36,7 +36,7 @@ export const DECK_LIMITS = {
   sourceItemChars: 240,
   slideSources: 8,
   slideSourceChars: 200,
-  notesChars: 2_000,
+  notesChars: 800,
 } as const;
 
 export const DECK_LAYOUTS = [
@@ -198,7 +198,7 @@ export function deckOutlineFormatSpec(): string {
     `- metrics: title, then ${L.minMetrics}-${L.maxMetrics} bullets "- <value> | <label> | <source>" (value at most ${L.metricValueChars} characters, e.g. "12%" or "$4.5bn"; source optional).`,
     `- comparison: title, then "left: <heading>" followed by 1-${L.comparisonBullets} bullets, then "right: <heading>" followed by 1-${L.comparisonBullets} bullets.`,
     `- sources: title, then 1-${L.sourceItems} "- " bullets, one reference each.`,
-    `Every slide may also have "sources: [1], [3]" (the report's citation markers it relies on) and a final "notes: ..." line with speaker notes; notes run to the end of the slide.`,
+    `Every slide may also have "sources: [1], [3]" (the report's citation markers it relies on) and a final "notes: ..." line with speaker notes of 1-3 sentences (at most ${L.notesChars} characters); notes run to the end of the slide.`,
     `Rules: ${L.minSlides}-${L.maxSlides} slides in total. Titles at most ${L.titleChars} characters. Plain text only: no Markdown bold, italics, links, images, or code fences.`,
     `Example:`,
     `=== slide: bullets`,
@@ -386,7 +386,12 @@ function parseBlock(block: RawBlock): Record<string, unknown> {
     const value = clean(key);
     return value ? { [key]: value } : {};
   };
-  const notesText = notes && notes.length > 0 ? notes.join(' ') : undefined;
+  // Notes never overflow a slide, so an over-long note is cut, not failed.
+  const joinedNotes = notes && notes.length > 0 ? notes.join(' ') : undefined;
+  const notesText =
+    joinedNotes && joinedNotes.length > DECK_LIMITS.notesChars
+      ? `${joinedNotes.slice(0, DECK_LIMITS.notesChars - 1).trimEnd()}…`
+      : joinedNotes;
   const commonFields = {
     ...(notesText ? { notes: notesText } : {}),
     sources: fields.sources ? splitSources(fields.sources) : [],

@@ -105,6 +105,14 @@ export async function handler(event: DeckJobEvent): Promise<void> {
     let attempts = 1;
     if (!parsed.ok) {
       // One repair turn in the SAME session: the agent sees its first try.
+      // The issues name slides and limits only (no report text), so they
+      // are safe to log and show how often, and why, repairs are needed.
+      console.warn('generate-deck: outline invalid, requesting a repair', {
+        runId,
+        version,
+        jobId,
+        issues: parsed.issues.slice(0, 10),
+      });
       attempts = 2;
       raw = await invokeHarnessText({ ...invocation, text: buildDeckRepairRequest(parsed.issues) });
       parsed = parseDeckOutline(raw, meta);

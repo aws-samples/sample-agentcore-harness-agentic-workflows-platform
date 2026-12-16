@@ -414,7 +414,10 @@ agents:
       6. End with the recommended next steps (owned and concrete, as the report states them) and a sources slide.
       7. Speaker notes say what the presenter should emphasise and add supporting detail from the report. They never add new claims.
       8. Bullets are short phrases or single sentences. Cut words before cutting facts.
-    limits: { maxIterations: 3, timeoutSeconds: 600, maxTokens: 8192 }
+    # maxTokens sizes the OUTPUT: a whole outline arrives in one reply, and
+    # 8192 hit MaxTokensReached on a real report (live, D-39). 16384 matches
+    # report_generator and report_chat.
+    limits: { maxIterations: 3, timeoutSeconds: 600, maxTokens: 16384 }
   # ── Dynamic agent: reserved name, NOT a worker ──────────────────────────
   # `dynamic_agent` is excluded from the planner's worker catalog by the
   # foundation (same convention as `planner` and `report_chat`). It is the

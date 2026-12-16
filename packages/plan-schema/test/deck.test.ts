@@ -166,6 +166,14 @@ describe('parseDeckOutline', () => {
     );
   });
 
+  it('cuts over-long speaker notes instead of failing the deck', () => {
+    const long = 'word '.repeat(DECK_LIMITS.notesChars);
+    const deck = expectOk(validOutline.replace('notes: Built from the latest report.', `notes: ${long}`));
+    const notes = deck.slides[0]!.notes!;
+    expect(notes.length).toBe(DECK_LIMITS.notesChars);
+    expect(notes.endsWith('…')).toBe(true);
+  });
+
   it('reports a missing marker', () => {
     expect(expectIssues('# Deck\n- just some bullets')).toEqual([
       'no "=== slide: <layout>" marker lines found — start every slide with one',

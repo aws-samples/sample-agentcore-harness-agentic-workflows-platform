@@ -5,7 +5,7 @@
  */
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
-import { renderDeck } from '../handlers-src/lib/deck-render';
+import { fitTable, renderDeck } from '../handlers-src/lib/deck-render';
 import { FIXTURE_DECK } from './fixtures/deck';
 
 async function unzip(buffer: Buffer): Promise<JSZip> {
@@ -64,5 +64,25 @@ describe('renderDeck', () => {
     const core = await zip.file('docProps/core.xml')!.async('string');
     expect(core).toContain('Australian wine market brief');
     expect(core).toContain('Built from report version 2');
+  });
+});
+
+describe('fitTable', () => {
+  const width = 12.133;
+  it('keeps the full font and sums column widths to the table width for a short table', () => {
+    const layout = fitTable(['A', 'B'], [['x', 'y']], width, 4.4);
+    expect(layout.fontSize).toBe(16);
+    expect(layout.colW.reduce((sum, w) => sum + w, 0)).toBeCloseTo(width, 5);
+  });
+  it('steps the font down until long cells fit the body box (live overflow, D-39)', () => {
+    const long = 'Pinot Noir, rosé and prosecco gaining at Endeavour banners. Shiraz down 1.3 share points since 2018 (undated snippet)';
+    const rows = Array.from({ length: 7 }, () => ['Lighter, fresher styles', long, 'Up for lighter', 'Competitive threat']);
+    const layout = fitTable(['Trend', 'Evidence', 'Direction', 'Relevance'], rows, width, 4.4);
+    expect(layout.fontSize).toBeLessThan(16);
+    expect(layout.fontSize).toBeGreaterThanOrEqual(11);
+    expect(layout.height).toBeLessThanOrEqual(4.4);
+    // The long column gets the most width.
+    expect(Math.max(...layout.colW)).toBe(layout.colW[1]);
+    expect(layout.rowH).toHaveLength(8);
   });
 });
