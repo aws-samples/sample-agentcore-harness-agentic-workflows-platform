@@ -185,7 +185,7 @@ describe('parseDeckOutline', () => {
       validOutline.replace('=== slide: metrics', '=== slide: chart'),
     );
     expect(issues).toEqual([
-      'slide 4: unknown layout "chart" — use one of title, section, bullets, table, metrics, comparison, sources',
+      'slide 4: unknown layout "chart" — use one of title, section, bullets, table, metrics, comparison, decision, ask, sources',
     ]);
   });
 
@@ -278,6 +278,68 @@ describe('parseDeckOutline', () => {
   });
 });
 
+describe('decision and ask layouts', () => {
+  const decisionSlide = [
+    '=== slide: decision',
+    'title: We should back Shiraz above A$35 this financial year',
+    'decision: Shift 60% of promotional spend to the A$35+ tier from Q3',
+    '- A$35+ Shiraz value grew 12% [2]',
+    '- Mainstream volume fell 4% [3]',
+    'sources: [2], [3]',
+  ].join('\n');
+  const askSlide = [
+    '=== slide: ask',
+    'title: We need three decisions from leadership this month',
+    '- Approve the brand data pack | Brand Marketing | Within 2 weeks',
+    '- Fund the retail price audit | Trade Marketing',
+    '- Confirm the A$35+ target segment',
+  ].join('\n');
+
+  it('parses a decision with its evidence and asks with optional owner and timing', () => {
+    const deck = expectOk(
+      outline(titleSlide, bulletsSlide(1), metricsSlide, tableSlide, decisionSlide, askSlide, sourcesSlide),
+    );
+    expect(deck.slides[4]).toMatchObject({
+      layout: 'decision',
+      decision: 'Shift 60% of promotional spend to the A$35+ tier from Q3',
+      evidence: ['A$35+ Shiraz value grew 12% [2]', 'Mainstream volume fell 4% [3]'],
+      sources: ['[2]', '[3]'],
+    });
+    expect(deck.slides[5]).toMatchObject({
+      layout: 'ask',
+      asks: [
+        { ask: 'Approve the brand data pack', owner: 'Brand Marketing', due: 'Within 2 weeks' },
+        { ask: 'Fund the retail price audit', owner: 'Trade Marketing' },
+        { ask: 'Confirm the A$35+ target segment' },
+      ],
+    });
+  });
+
+  it('requires the decision sentence and caps the evidence', () => {
+    const noDecision = decisionSlide.replace(/^decision:.*$/m, '');
+    const tooMuch = decisionSlide.replace(
+      '- Mainstream volume fell 4% [3]',
+      ['- Mainstream volume fell 4% [3]', '- c', '- d'].join('\n'),
+    );
+    expect(
+      expectIssues(outline(titleSlide, bulletsSlide(1), metricsSlide, tableSlide, noDecision, askSlide, sourcesSlide)),
+    ).toEqual(['slide 5 (decision) decision: is missing or empty']);
+    expect(
+      expectIssues(outline(titleSlide, bulletsSlide(1), metricsSlide, tableSlide, tooMuch, askSlide, sourcesSlide)),
+    ).toEqual([
+      `slide 5 (decision) evidence: has more than ${DECK_LIMITS.decisionEvidence} items — cut to ${DECK_LIMITS.decisionEvidence}`,
+    ]);
+  });
+
+  it('checks decision and ask figures against the report', () => {
+    const report = 'A$35+ Shiraz value grew 12% [2]. Mainstream volume fell 4%. Category value is $4.5bn. Brand A cut RRP 10%.';
+    const deck = expectOk(
+      outline(titleSlide, bulletsSlide(1), metricsSlide, tableSlide, decisionSlide, askSlide, sourcesSlide),
+    );
+    expect(unmatchedFigures(deck, report)).toEqual(['slide 5: "60%" does not appear in the report']);
+  });
+});
+
 describe('stripInlineMarkdown', () => {
   it('removes emphasis, code and links but keeps citation markers', () => {
     expect(stripInlineMarkdown('**Bold** and *italic* and _under_ `code` [link](https://x.y) [2]')).toBe(
@@ -325,7 +387,7 @@ describe('deckOutlineFormatSpec', () => {
     const spec = deckOutlineFormatSpec();
     expect(spec).toContain(`${DECK_LIMITS.minSlides}-${DECK_LIMITS.maxSlides} slides`);
     expect(spec).toContain('=== slide: <layout>');
-    for (const layout of ['title', 'section', 'bullets', 'table', 'metrics', 'comparison', 'sources']) {
+    for (const layout of ['title', 'section', 'bullets', 'table', 'metrics', 'comparison', 'decision', 'ask', 'sources']) {
       expect(spec).toContain(`- ${layout}`);
     }
   });

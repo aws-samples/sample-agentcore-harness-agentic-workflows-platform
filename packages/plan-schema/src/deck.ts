@@ -11,31 +11,42 @@
  */
 import { z } from 'zod';
 
-/** Content bounds. The prompt and the parser's issue messages read these. */
+/**
+ * Content bounds, sized for a business audience: few slides, few words per
+ * slide, detail in the speaker notes. The prompt and the parser's issue
+ * messages read these, so an over-long slide goes back to the agent to cut.
+ */
 export const DECK_LIMITS = {
-  minSlides: 8,
-  maxSlides: 16,
-  titleChars: 110,
-  subtitleChars: 160,
-  messageChars: 160,
-  sectionTitleChars: 80,
-  bullets: 6,
-  bulletChars: 160,
-  tableColumns: 5,
-  tableRows: 8,
-  columnHeaderChars: 40,
-  cellChars: 120,
+  minSlides: 6,
+  maxSlides: 12,
+  titleChars: 90,
+  subtitleChars: 120,
+  messageChars: 110,
+  sectionTitleChars: 60,
+  bullets: 4,
+  bulletChars: 100,
+  tableColumns: 4,
+  tableRows: 5,
+  columnHeaderChars: 24,
+  cellChars: 60,
   minMetrics: 2,
   maxMetrics: 4,
-  metricValueChars: 16,
-  metricLabelChars: 80,
-  comparisonBullets: 5,
-  comparisonBulletChars: 140,
-  comparisonHeadingChars: 40,
-  sourceItems: 20,
-  sourceItemChars: 240,
-  slideSources: 8,
-  slideSourceChars: 200,
+  metricValueChars: 12,
+  metricLabelChars: 50,
+  comparisonBullets: 3,
+  comparisonBulletChars: 90,
+  comparisonHeadingChars: 30,
+  decisionChars: 140,
+  decisionEvidence: 3,
+  evidenceChars: 100,
+  asks: 4,
+  askChars: 80,
+  askOwnerChars: 30,
+  askDueChars: 30,
+  sourceItems: 8,
+  sourceItemChars: 160,
+  slideSources: 6,
+  slideSourceChars: 80,
   notesChars: 800,
 } as const;
 
@@ -46,6 +57,8 @@ export const DECK_LAYOUTS = [
   'table',
   'metrics',
   'comparison',
+  'decision',
+  'ask',
   'sources',
 ] as const;
 export type DeckLayout = (typeof DECK_LAYOUTS)[number];
@@ -124,6 +137,30 @@ export const DeckSlideSchema = z.discriminatedUnion('layout', [
     ...common,
   }),
   z.object({
+    layout: z.literal('decision'),
+    title: text(DECK_LIMITS.titleChars),
+    /** The recommended decision, one sentence. */
+    decision: text(DECK_LIMITS.decisionChars),
+    /** The evidence behind it, with figures. */
+    evidence: z.array(text(DECK_LIMITS.evidenceChars)).min(1).max(DECK_LIMITS.decisionEvidence),
+    ...common,
+  }),
+  z.object({
+    layout: z.literal('ask'),
+    title: text(DECK_LIMITS.titleChars),
+    asks: z
+      .array(
+        z.object({
+          ask: text(DECK_LIMITS.askChars),
+          owner: text(DECK_LIMITS.askOwnerChars).optional(),
+          due: text(DECK_LIMITS.askDueChars).optional(),
+        }),
+      )
+      .min(1)
+      .max(DECK_LIMITS.asks),
+    ...common,
+  }),
+  z.object({
     layout: z.literal('sources'),
     title: text(DECK_LIMITS.sectionTitleChars),
     items: z
@@ -197,9 +234,12 @@ export function deckOutlineFormatSpec(): string {
     `- table: title, message (optional), then a Markdown table: a header row of 2-${L.tableColumns} columns, the "|---|" separator row, then 1-${L.tableRows} rows with the same number of cells.`,
     `- metrics: title, then ${L.minMetrics}-${L.maxMetrics} bullets "- <value> | <label> | <source>" (value at most ${L.metricValueChars} characters, e.g. "12%" or "$4.5bn"; source optional).`,
     `- comparison: title, then "left: <heading>" followed by 1-${L.comparisonBullets} bullets, then "right: <heading>" followed by 1-${L.comparisonBullets} bullets.`,
-    `- sources: title, then 1-${L.sourceItems} "- " bullets, one reference each.`,
+    `- decision: title, then "decision: <the recommended decision in one sentence, at most ${L.decisionChars} characters>", then 1-${L.decisionEvidence} "- " evidence bullets of at most ${L.evidenceChars} characters, each with its figure.`,
+    `- ask: title, then 1-${L.asks} bullets "- <what we need, at most ${L.askChars} characters> | <owner> | <by when>" (owner and timing optional).`,
+    `- sources: title, then 1-${L.sourceItems} "- " bullets, one reference each, at most ${L.sourceItemChars} characters.`,
     `Every slide may also have "sources: [1], [3]" (the report's citation markers it relies on) and a final "notes: ..." line with speaker notes of 1-3 sentences (at most ${L.notesChars} characters); notes run to the end of the slide.`,
-    `Rules: ${L.minSlides}-${L.maxSlides} slides in total. Titles at most ${L.titleChars} characters. Plain text only: no Markdown bold, italics, links, images, or code fences.`,
+    `Rules: ${L.minSlides}-${L.maxSlides} slides in total. Titles at most ${L.titleChars} characters. Table cells at most ${L.cellChars} characters. Plain text only: no Markdown bold, italics, links, images, or code fences.`,
+    `Keep slides sparse: short phrases, not sentences of detail. Put supporting detail in the speaker notes.`,
     `Example:`,
     `=== slide: bullets`,
     `title: Premium red is growing while mainstream volume declines`,
@@ -218,7 +258,7 @@ export type ParseDeckResult =
   | { ok: false; issues: string[] };
 
 const MARKER = /^\s*===\s*slide\s*:\s*([A-Za-z-]+)\s*(?:===)?\s*$/;
-const FIELD = /^\s*(title|subtitle|message|sources|notes|left|right)\s*:\s*(.*)$/i;
+const FIELD = /^\s*(title|subtitle|message|decision|sources|notes|left|right)\s*:\s*(.*)$/i;
 const BULLET = /^\s*[-*•]\s+(.*)$/;
 const TABLE_ROW = /^\s*\|(.*)\|\s*$/;
 const TABLE_SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
@@ -370,7 +410,7 @@ function parseBlock(block: RawBlock): Record<string, unknown> {
       const item = bullet[1]!;
       if (block.layout === 'comparison' && side) {
         (side === 'left' ? left : right).push(stripInlineMarkdown(item));
-      } else if (block.layout === 'metrics') {
+      } else if (block.layout === 'metrics' || block.layout === 'ask') {
         bullets.push(item);
       } else {
         bullets.push(stripInlineMarkdown(item));
@@ -431,6 +471,28 @@ function parseBlock(block: RawBlock): Record<string, unknown> {
             value: value ?? '',
             label: label ?? '',
             ...(source ? { source } : {}),
+          };
+        }),
+        ...commonFields,
+      };
+    case 'decision':
+      return {
+        layout: 'decision',
+        title: clean('title') ?? '',
+        decision: clean('decision') ?? '',
+        evidence: bullets,
+        ...commonFields,
+      };
+    case 'ask':
+      return {
+        layout: 'ask',
+        title: clean('title') ?? '',
+        asks: bullets.map((item) => {
+          const [ask, owner, due] = item.split('|').map((part) => stripInlineMarkdown(part));
+          return {
+            ask: ask ?? '',
+            ...(owner ? { owner } : {}),
+            ...(due ? { due } : {}),
           };
         }),
         ...commonFields,
@@ -526,6 +588,12 @@ function slideStrings(slide: DeckSlide): string[] {
       break;
     case 'comparison':
       out.push(slide.left.heading, ...slide.left.bullets, slide.right.heading, ...slide.right.bullets);
+      break;
+    case 'decision':
+      out.push(slide.decision, ...slide.evidence);
+      break;
+    case 'ask':
+      for (const ask of slide.asks) out.push(ask.ask);
       break;
     default:
       break;

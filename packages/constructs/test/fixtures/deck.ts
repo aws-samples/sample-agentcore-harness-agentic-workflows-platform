@@ -56,6 +56,24 @@ export const FIXTURE_DECK: Deck = {
       sources: [],
     },
     {
+      layout: 'decision',
+      title: 'We should back Shiraz above A$35 this financial year',
+      decision: 'Shift promotional spend to the A$35+ tier from Q3',
+      evidence: ['A$35+ Shiraz value grew 12% [2]', 'Mainstream volume fell 4% [3]'],
+      sources: ['[2]', '[3]'],
+      notes: 'This is the one decision we are asking for today.',
+    },
+    {
+      layout: 'ask',
+      title: 'We need three things from leadership this month',
+      asks: [
+        { ask: 'Approve the brand data pack', owner: 'Brand Marketing', due: 'Within 2 weeks' },
+        { ask: 'Fund the retail price audit', owner: 'Trade Marketing' },
+        { ask: 'Confirm the A$35+ target segment' },
+      ],
+      sources: [],
+    },
+    {
       layout: 'sources',
       title: 'Sources',
       items: ['[2] Wine Australia export report', '[3] IWSR market data', '[4] Retail scan'],
@@ -101,6 +119,16 @@ export const VALID_OUTLINE = [
   'title: Three actions for the next quarter',
   '- Reprice the premium range',
   '',
+  '=== slide: decision',
+  'title: We should back Shiraz above A$35 this financial year',
+  'decision: Shift promotional spend to the A$35+ tier from Q3',
+  '- Premium red value grew 12% year on year [2]',
+  '',
+  '=== slide: ask',
+  'title: We need two things from leadership this month',
+  '- Approve the brand data pack | Brand Marketing | Within 2 weeks',
+  '- Fund the retail price audit | Trade Marketing',
+  '',
   '=== slide: sources',
   'title: Sources',
   '- [2] Wine Australia export report',
@@ -110,5 +138,5 @@ export const VALID_OUTLINE = [
 export const REPORT_MARKDOWN = [
   '# Australian wine market brief',
   'Premium red value grew 12% year on year [2]. Mainstream volume fell 4% [3].',
-  'Category value is $4.5bn. Brand A cut RRP 10%.',
+  'Category value is $4.5bn. Brand A cut RRP 10%. Bottles above A$35 lead the growth.',
 ].join('\n');

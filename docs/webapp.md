@@ -147,10 +147,12 @@ version selector above the report to read any earlier version, including the
 generated original (v1), along with who saved each one and why.
 
 **Slide deck.** Click **Generate deck** next to **Download .md** to turn the
-version on screen into a PowerPoint deck for a business audience: a title
-slide, an executive summary, one finding per slide with tables and key
-figures where the report has them, coverage gaps, next steps and sources,
-with speaker notes. It takes a minute or two; the button shows progress and
+version on screen into a short PowerPoint deck for business leaders (7 to
+10 slides): the headline conclusion, a three-point executive summary, key
+insights shown as figures or a table, the decision we recommend and the
+evidence behind it, the ask (what we need, who owns it, by when), the gaps
+that limit confidence, and the sources. Slides carry few words; the detail
+is in the speaker notes. It takes a minute or two; the button shows progress and
 then becomes **Download .pptx**. Each report version has its own deck, so
 after you save an edit, switch to the new version and generate again. If any
 figure on a slide does not appear in the report, a note above the report

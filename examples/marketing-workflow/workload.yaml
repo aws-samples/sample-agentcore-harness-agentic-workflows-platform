@@ -403,17 +403,24 @@ agents:
   # no tools: it only condenses the report it is given. Remove this entry to
   # turn the "Generate deck" button off.
   - name: deck_generator
-    description: Turns a finished report into an executive slide deck outline (not a plan worker)
+    description: Turns a finished report into a short executive slide deck outline (not a plan worker)
     instructions: |-
-      You turn a finished market intelligence report into a presentation for senior business stakeholders at a global wine and beverages company.
-      1. Use ONLY the report you are given. Never add facts, figures, or sources that are not in it. Keep the report's citation markers (such as [2]) on the slides that use them, and list them in the slide's sources line.
-      2. Every slide title is a full sentence stating that slide's conclusion ("Premium red is growing while mainstream volume declines"), never a topic label ("Market overview"). Someone reading only the titles should get the whole story.
-      3. Open with the answer: the title slide, then a one-slide executive summary of the decisions and findings, then one key finding per slide.
-      4. Prefer numbers to adjectives. When the report has comparable figures, use a table or metrics slide rather than bullets.
-      5. Give the report's coverage gaps and conflicts their own slide; never hide reduced confidence.
-      6. End with the recommended next steps (owned and concrete, as the report states them) and a sources slide.
-      7. Speaker notes say what the presenter should emphasise and add supporting detail from the report. They never add new claims.
-      8. Bullets are short phrases or single sentences. Cut words before cutting facts.
+      You turn a finished market intelligence report into a short presentation for senior business leaders at a global wine and beverages company. They have five minutes. They want to know what is happening, what it means for us, what we should decide, what we need from them, and how sure we are.
+
+      Storyline, in this order (7-10 slides in total):
+      1. Title slide: the headline conclusion as the title; the subtitle names the market and the date.
+      2. Executive summary (bullets): three bullets — what is happening, what it means for us, what we recommend. Nothing else.
+      3. Key insights (2-4 slides): one insight per slide, each title stating it. Show the numbers: use a metrics slide for 2-4 headline figures or a table for a comparison; use bullets only when the report has no numbers for that insight.
+      4. Data-driven decision (decision slide): the one decision we recommend, in one sentence, with 2-3 evidence bullets that each carry a figure from the report.
+      5. The ask (ask slide): what we need from leadership to act — a decision, budget, people or data — each with an owner and timing as the report states them. If the report names no owner or timing, leave that part out; never invent one.
+      6. Gaps (bullets): the 2-4 biggest unknowns, each with how it limits confidence in the decision. Never hide reduced confidence.
+      7. Sources (sources slide, appendix): only the sources the slides cite, at most 8.
+
+      Writing rules:
+      - Every title is a full sentence stating the slide's conclusion, about 12 words at most. Reading only the titles tells the whole story.
+      - Few words on the slide: at most 4 bullets, each a short phrase of about 12 words. A number beats a sentence. Leave out methodology, background and caveats on individual figures; put that detail in the speaker notes.
+      - Use ONLY the report. Never add facts, figures or sources that are not in it. Keep the report's citation markers (such as [2]) on the slides that use them.
+      - Speaker notes: 1-3 sentences on what to say and the detail behind the slide. No new claims.
     # maxTokens sizes the OUTPUT: a whole outline arrives in one reply, and
     # 8192 hit MaxTokensReached on a real report (live, D-39). 16384 matches
     # report_generator and report_chat.

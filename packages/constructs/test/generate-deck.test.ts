@@ -140,7 +140,7 @@ describe('GenerateDeck handler', () => {
       'application/vnd.openxmlformats-officedocument.presentationml.presentation',
     );
     const zip = await JSZip.loadAsync(written[0]!.Body as Buffer);
-    expect(Object.keys(zip.files).filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))).toHaveLength(8);
+    expect(Object.keys(zip.files).filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))).toHaveLength(10);
     expect(JSON.parse(String(written[1]!.Body))).toMatchObject({ sourceReportVersion: 2 });
 
     const done = deckUpdates()[1]!;
@@ -149,7 +149,7 @@ describe('GenerateDeck handler', () => {
       status: 'succeeded',
       artifactKey: 'artifacts/wf-1/run-0001/deck.v2.pptx',
       jsonKey: 'artifacts/wf-1/run-0001/deck.v2.json',
-      slideCount: 8,
+      slideCount: 10,
       warnings: [],
       attempts: 1,
     });

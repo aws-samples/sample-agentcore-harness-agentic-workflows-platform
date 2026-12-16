@@ -39,16 +39,22 @@ export const DECK_THEME = {
     titleSlide: 40,
     titleSlideSubtitle: 20,
     section: 36,
-    message: 18,
-    body: 18,
+    message: 20,
+    body: 20,
+    bodySparse: 24,
     comparisonHeading: 20,
     comparisonBody: 16,
     table: 16,
     tableDense: 14,
     metricValue: 40,
     metricLabel: 16,
-    sources: 11,
+    sources: 12,
     footer: 10,
+    label: 12,
+    decision: 26,
+    evidence: 20,
+    ask: 20,
+    askMeta: 14,
   },
   /** Optional logo: a 'image/png;base64,…' data URI and its size in inches. */
   logo: undefined as { data: string; w: number; h: number } | undefined,
@@ -113,6 +119,10 @@ function renderSlide(context: RenderContext, s: Slide, slide: DeckSlide): void {
       return renderMetrics(context, s, slide);
     case 'comparison':
       return renderComparison(s, slide);
+    case 'decision':
+      return renderDecision(s, slide);
+    case 'ask':
+      return renderAsk(s, slide);
     case 'sources':
       return renderSources(s, slide);
   }
@@ -169,16 +179,30 @@ function bodyBox(hasMessage: boolean): { y: number; h: number } {
   return hasMessage ? BOX.body : BOX.bodyTall;
 }
 
+/**
+ * Native bullets, ONE run per paragraph. pptxgenjs writes an <a:pPr> for
+ * every run, so a paragraph mixing bold and plain runs gets two pPr
+ * elements, which is invalid OOXML and risks PowerPoint's repair prompt
+ * (D-39). Keep styling at the paragraph level.
+ */
 function bulletParagraphs(items: string[], fontSize: number): PptxGenJS.TextProps[] {
+  const paraSpaceAfter = Math.round(fontSize * 0.6);
   return items.map((item) => ({
     text: item,
-    options: {
-      bullet: true,
-      fontSize,
-      paraSpaceAfter: 6,
-      breakLine: true,
-    },
+    options: { bullet: true, fontSize, paraSpaceAfter, breakLine: true },
   }));
+}
+
+/**
+ * Bullet size for a slide: little text reads larger. Few, short bullets
+ * leave most of a 16:9 slide empty at body size (live finding, D-39).
+ */
+export function bulletFontSize(items: string[]): number {
+  const chars = items.reduce((sum, item) => sum + item.length, 0);
+  if (items.length <= 4 && chars <= 320) {
+    return DECK_THEME.size.bodySparse;
+  }
+  return DECK_THEME.size.body;
 }
 
 function footer(s: Slide, sources: string[], page: number, total: number): void {
@@ -306,9 +330,10 @@ function renderBullets(s: Slide, slide: SlideOf<'bullets'>): void {
   slideTitle(s, slide.title);
   slideMessage(s, slide.message);
   const box = bodyBox(Boolean(slide.message));
+  const fontSize = bulletFontSize(slide.bullets);
   s.addText(
-    bulletParagraphs(slide.bullets, DECK_THEME.size.body),
-    base({ x: MARGIN, y: box.y, w: CONTENT_W, h: box.h, fontSize: DECK_THEME.size.body }),
+    bulletParagraphs(slide.bullets, fontSize),
+    base({ x: MARGIN, y: box.y + 0.15, w: CONTENT_W, h: box.h - 0.15, fontSize }),
   );
 }
 
@@ -506,6 +531,157 @@ function renderComparison(s: Slide, slide: SlideOf<'comparison'>): void {
         fontSize: DECK_THEME.size.comparisonBody,
       }),
     );
+  });
+}
+
+/** Small all-caps label above a block (RECOMMENDATION, WHY). */
+function blockLabel(s: Slide, text: string, x: number, y: number, w: number): void {
+  s.addText(
+    text.toUpperCase(),
+    base({
+      x,
+      y,
+      w,
+      h: 0.3,
+      fontSize: DECK_THEME.size.label,
+      bold: true,
+      color: DECK_THEME.colors.accent,
+      charSpacing: 1,
+      valign: 'middle',
+    }),
+  );
+}
+
+function renderDecision(s: Slide, slide: SlideOf<'decision'>): void {
+  slideTitle(s, slide.title);
+  // The recommendation in a panel with an accent bar, then the evidence.
+  const panelY = 1.65;
+  const panelH = 1.75;
+  s.addShape('rect', {
+    x: MARGIN,
+    y: panelY,
+    w: CONTENT_W,
+    h: panelH,
+    fill: { color: DECK_THEME.colors.light },
+    line: { color: DECK_THEME.colors.light, width: 0 },
+  });
+  s.addShape('rect', {
+    x: MARGIN,
+    y: panelY,
+    w: 0.12,
+    h: panelH,
+    fill: { color: DECK_THEME.colors.accent },
+    line: { color: DECK_THEME.colors.accent, width: 0 },
+  });
+  blockLabel(s, 'Recommendation', MARGIN + 0.4, panelY + 0.2, CONTENT_W - 0.6);
+  s.addText(
+    slide.decision,
+    base({
+      x: MARGIN + 0.4,
+      y: panelY + 0.5,
+      w: CONTENT_W - 0.7,
+      h: panelH - 0.65,
+      fontSize: DECK_THEME.size.decision,
+      bold: true,
+      color: DECK_THEME.colors.primary,
+      valign: 'middle',
+    }),
+  );
+  const evidenceY = panelY + panelH + 0.35;
+  blockLabel(s, 'Why', MARGIN, evidenceY, CONTENT_W);
+  s.addText(
+    bulletParagraphs(slide.evidence, DECK_THEME.size.evidence),
+    base({
+      x: MARGIN,
+      y: evidenceY + 0.4,
+      w: CONTENT_W,
+      h: BOX.rule.y - (evidenceY + 0.4) - 0.15,
+      fontSize: DECK_THEME.size.evidence,
+    }),
+  );
+}
+
+function renderAsk(s: Slide, slide: SlideOf<'ask'>): void {
+  slideTitle(s, slide.title);
+  // One numbered card per ask: what we need, then owner and timing.
+  const count = slide.asks.length;
+  const gap = 0.3;
+  const cardW = (CONTENT_W - gap * (count - 1)) / count;
+  const y = 1.9;
+  const h = 4.4;
+  slide.asks.forEach((ask, index) => {
+    const x = MARGIN + index * (cardW + gap);
+    s.addShape('rect', {
+      x,
+      y,
+      w: cardW,
+      h,
+      fill: { color: DECK_THEME.colors.light },
+      line: { color: DECK_THEME.colors.light, width: 0 },
+    });
+    s.addShape('rect', {
+      x,
+      y,
+      w: cardW,
+      h: 0.08,
+      fill: { color: DECK_THEME.colors.primary },
+      line: { color: DECK_THEME.colors.primary, width: 0 },
+    });
+    s.addShape('ellipse', {
+      x: x + 0.3,
+      y: y + 0.35,
+      w: 0.6,
+      h: 0.6,
+      fill: { color: DECK_THEME.colors.accent },
+      line: { color: DECK_THEME.colors.accent, width: 0 },
+    });
+    s.addText(
+      String(index + 1),
+      base({
+        x: x + 0.3,
+        y: y + 0.35,
+        w: 0.6,
+        h: 0.6,
+        fontSize: 20,
+        bold: true,
+        color: DECK_THEME.colors.white,
+        align: 'center',
+        valign: 'middle',
+      }),
+    );
+    s.addText(
+      ask.ask,
+      base({
+        x: x + 0.3,
+        y: y + 1.2,
+        w: cardW - 0.6,
+        h: 1.9,
+        fontSize: DECK_THEME.size.ask,
+        bold: true,
+        color: DECK_THEME.colors.primary,
+      }),
+    );
+    const meta: PptxGenJS.TextProps[] = [];
+    if (ask.owner) {
+      meta.push({ text: `Owner: ${ask.owner}`, options: { breakLine: true } });
+    }
+    if (ask.due) {
+      meta.push({ text: `By: ${ask.due}`, options: { breakLine: true } });
+    }
+    if (meta.length > 0) {
+      s.addText(
+        meta,
+        base({
+          x: x + 0.3,
+          y: y + h - 1.1,
+          w: cardW - 0.6,
+          h: 0.8,
+          fontSize: DECK_THEME.size.askMeta,
+          color: DECK_THEME.colors.muted,
+          valign: 'bottom',
+        }),
+      );
+    }
   });
 }
 
