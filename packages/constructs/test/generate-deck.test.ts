@@ -33,7 +33,7 @@ vi.mock('../handlers-src/lib/runtime-config', async (importOriginal) => {
   return { ...actual, loadAgentConfig: mocks.loadAgentConfig };
 });
 
-import { deckSessionId, handler, userMessage } from '../handlers-src/generate-deck';
+import { deckSessionId, handler, loadDeckTheme, userMessage } from '../handlers-src/generate-deck';
 
 const RUN_ID = 'run-0001';
 const JOB = { runId: RUN_ID, version: 2, jobId: 'job-abc' };
@@ -248,5 +248,41 @@ describe('helpers', () => {
   });
   it('explains an output cap failure', () => {
     expect(userMessage(new Error('MaxTokensReached'))).toContain('deck_generator output limit');
+  });
+});
+
+describe('deck theme loading', () => {
+  const themeItem = (theme: unknown) => ({ Item: { pk: 'CONFIG', sk: 'DECK_THEME', theme } });
+  const routeTheme = (item: unknown) =>
+    mocks.ddbSend.mockImplementation(async (command: Command) => {
+      const key = command.input.Key as { sk?: string } | undefined;
+      if (command.constructor.name === 'GetCommand' && key?.sk === 'DECK_THEME') return item;
+      if (command.constructor.name === 'GetCommand') return { Item: RUN_ITEM };
+      return {};
+    });
+
+  it('returns a valid seeded theme', async () => {
+    routeTheme(themeItem(JSON.stringify({ colors: { primary: '5B0E2D' } })));
+    expect(await loadDeckTheme('table')).toEqual({ colors: { primary: '5B0E2D' } });
+  });
+
+  it('uses the default look for a missing, empty or invalid theme', async () => {
+    routeTheme({});
+    expect(await loadDeckTheme('table')).toBeUndefined();
+    routeTheme(themeItem('{}'));
+    expect(await loadDeckTheme('table')).toBeUndefined();
+    routeTheme(themeItem(JSON.stringify({ colors: { primary: 'red' } })));
+    expect(await loadDeckTheme('table')).toBeUndefined();
+    routeTheme(themeItem('{ not json'));
+    expect(await loadDeckTheme('table')).toBeUndefined();
+  });
+
+  it('renders the deck in the seeded theme', async () => {
+    routeTheme(themeItem(JSON.stringify({ colors: { primary: '5B0E2D' } })));
+    mocks.invokeHarnessText.mockResolvedValueOnce(VALID_OUTLINE);
+    await handler(JOB);
+    const zip = await JSZip.loadAsync(puts()[0]!.Body as Buffer);
+    const title = await zip.file('ppt/slides/slide1.xml')!.async('string');
+    expect(title).toContain('<a:srgbClr val="5B0E2D"/>');
   });
 });

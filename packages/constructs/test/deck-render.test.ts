@@ -5,7 +5,7 @@
  */
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
-import { bulletFontSize, fitTable, renderDeck } from '../handlers-src/lib/deck-render';
+import { bulletFontSize, fitTable, metricValueSize, renderDeck } from '../handlers-src/lib/deck-render';
 import { FIXTURE_DECK } from './fixtures/deck';
 
 async function unzip(buffer: Buffer): Promise<JSZip> {
@@ -109,5 +109,16 @@ describe('bullet text', () => {
         expect((paragraph.match(/<a:pPr[ >]/g) ?? []).length, part).toBeLessThanOrEqual(1);
       }
     }
+  });
+});
+
+describe('metricValueSize', () => {
+  it('keeps short figures at full size and shrinks long ones to fit one line', () => {
+    expect(metricValueSize(['12%', '$4.5bn'], 2.5)).toBe(40);
+    // "49% to 42%" in a four-card row (~2.4 in inside) wrapped at 40 pt live.
+    const size = metricValueSize(['19%', '-44%', '49% to 42%'], 2.4);
+    expect(size).toBeLessThan(40);
+    expect(size).toBeGreaterThanOrEqual(24);
+    expect((10 * size * 0.55) / 72).toBeLessThanOrEqual(2.4);
   });
 });

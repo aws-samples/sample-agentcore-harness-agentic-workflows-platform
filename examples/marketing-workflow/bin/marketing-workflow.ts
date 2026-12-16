@@ -102,6 +102,11 @@ new MarketingWorkflowStack(app, stackName, {
     ? { alarmEmail: app.node.tryGetContext('alarmEmail') as string }
     : {}),
   ...(destroyOnRemove ? { removalPolicy: RemovalPolicy.DESTROY } : {}),
+  // Optional: -c deckThemeFile=<path> brands the slide decks (font, colours,
+  // logo). See docs/slide-decks.md.
+  ...((app.node.tryGetContext('deckThemeFile') as string | undefined)
+    ? { deckThemeFile: app.node.tryGetContext('deckThemeFile') as string }
+    : {}),
   // Optional: -c workloadFile=<path> deploys an alternative agent manifest
   // (same agent names, different prompts) instead of workload.yaml.
   ...((app.node.tryGetContext('workloadFile') as string | undefined)

@@ -1,5 +1,5 @@
 import { App, RemovalPolicy, Stack } from 'aws-cdk-lib';
-import { Match, Template } from 'aws-cdk-lib/assertions';
+import { Annotations, Match, Template } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
 import { AgenticFoundation } from '../src/agentic-foundation';
 import type { AgenticFoundationProps } from '../src/agentic-foundation';
@@ -515,6 +515,57 @@ describe('deck_generator and the deck job (D-39)', () => {
     expect(foundation.deckJob).toBeUndefined();
     const functions = JSON.stringify(template.findResources('AWS::Lambda::Function'));
     expect(functions).not.toContain('slide deck');
+  });
+
+  function themeSeed(template: Template): Record<string, unknown> | undefined {
+    const resources = template.findResources('Custom::AWS');
+    const entry = Object.entries(resources).find(([id]) => id.startsWith('WorkloadDeckThemeSeed'));
+    return entry?.[1] as Record<string, unknown> | undefined;
+  }
+
+  it('seeds an empty theme by default so removing a theme restores the default look', () => {
+    const { template } = synthWithDeck();
+    const seed = JSON.stringify(themeSeed(template));
+    expect(seed).toContain('DECK_THEME');
+    expect(seed).toContain('{\\\"S\\\":\\\"{}\\\"}');
+  });
+
+  it('seeds the workload theme and rejects an invalid one at synth', () => {
+    const stack = new Stack(new App(), 'Themed');
+    new AgenticFoundation(stack, 'Workload', {
+      workloadName: 'w',
+      defaultModelId: MODEL_ID,
+      agents: [
+        { name: 'report_generator', instructions: 'brief' },
+        { name: 'deck_generator', instructions: 'slides' },
+      ],
+      deckTheme: { fontFace: 'Arial', colors: { primary: '5B0E2D' } },
+    });
+    expect(JSON.stringify(themeSeed(Template.fromStack(stack)))).toContain('5B0E2D');
+    expect(
+      () =>
+        new AgenticFoundation(new Stack(new App(), 'Bad'), 'Workload', {
+          workloadName: 'w',
+          defaultModelId: MODEL_ID,
+          agents: [
+            { name: 'report_generator', instructions: 'brief' },
+            { name: 'deck_generator', instructions: 'slides' },
+          ],
+          deckTheme: { colors: { primary: 'red' } },
+        }),
+    ).toThrow(/deckTheme is invalid:\n  colors\.primary/);
+  });
+
+  it('warns when a theme is set without a deck_generator', () => {
+    const stack = new Stack(new App(), 'NoDeck');
+    new AgenticFoundation(stack, 'Workload', {
+      workloadName: 'w',
+      defaultModelId: MODEL_ID,
+      agents: [{ name: 'report_generator', instructions: 'brief' }],
+      deckTheme: { fontFace: 'Arial' },
+    });
+    Annotations.fromStack(stack).hasWarning('*', Match.stringLikeRegexp('deckTheme is set but no "deck_generator"'));
+    expect(themeSeed(Template.fromStack(stack))).toBeUndefined();
   });
 
   it('rejects a deck_generator that declares tools', () => {

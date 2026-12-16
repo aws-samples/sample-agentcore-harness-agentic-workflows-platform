@@ -157,7 +157,8 @@ then becomes **Download .pptx**. Each report version has its own deck, so
 after you save an edit, switch to the new version and generate again. If any
 figure on a slide does not appear in the report, a note above the report
 lists them so you can check before presenting. The button is absent when
-the deployment has no `deck_generator` agent.
+the deployment has no `deck_generator` agent. To change the storyline or
+brand the slides, see [Slide decks](slide-decks.md).
 
 ## 8. Ask the report a question
 

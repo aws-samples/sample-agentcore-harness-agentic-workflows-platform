@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import { App, RemovalPolicy } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
@@ -80,6 +81,16 @@ describe('MarketingWorkflowStack', () => {
     expect(JSON.stringify(deckJob)).toContain('DECK_HARNESS_ARN');
   });
 
+  it('seeds the deck theme from -c deckThemeFile (D-39)', () => {
+    const stack = new MarketingWorkflowStack(new App(), 'Themed', {
+      defaultModelId: MODEL_ID,
+      deployWebapp: false,
+      deckThemeFile: path.join(__dirname, '..', 'deck-theme.example.json'),
+    });
+    const seeds = Template.fromStack(stack).findResources('Custom::AWS');
+    const seed = Object.entries(seeds).find(([id]) => id.startsWith('WorkloadDeckThemeSeed'));
+    expect(JSON.stringify(seed?.[1])).toContain('5B0E2D');
+  });
   it('fronts the IAM streaming chat URL with CloudFront OAC as a same-origin /chat/* behavior (D-30)', () => {
     const app = new App();
     const stack = new MarketingWorkflowStack(app, 'WithWebapp', {

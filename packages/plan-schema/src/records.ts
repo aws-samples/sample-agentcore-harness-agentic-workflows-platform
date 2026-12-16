@@ -367,6 +367,11 @@ export const tableKeys = {
     pk: 'CONFIG',
     sk: 'WORKER_CATALOG',
   }),
+  /** Deck branding seeded from the workload's theme file (D-39). */
+  deckTheme: () => ({
+    pk: 'CONFIG',
+    sk: 'DECK_THEME',
+  }),
   /** Organization-wide settings (single item per deployment). */
   orgSettings: () => ({
     pk: 'CONFIG',

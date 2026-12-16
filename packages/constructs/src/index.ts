@@ -23,6 +23,7 @@ export {
   DECK_JOB_WRITE_PATTERN,
   type DeckJobProps,
 } from './deck-job';
+export { loadDeckThemeFile } from './deck-theme';
 export { MemoryJanitor, type MemoryJanitorProps } from './memory-janitor';
 export { ObservabilityPack, type ObservabilityPackProps } from './observability';
 export {

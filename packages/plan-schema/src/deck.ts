@@ -635,3 +635,60 @@ export function unmatchedFigures(deck: Deck, reportMarkdown: string): string[] {
   });
   return warnings.slice(0, MAX_WARNINGS);
 }
+
+// ── Theme ──────────────────────────────────────────────────────────────────
+
+const hexColor = z
+  .string()
+  .regex(/^[0-9A-Fa-f]{6}$/, 'must be a 6-digit hex colour without "#", e.g. "1F3A5F"');
+
+/** Largest logo data URI accepted (about 70 KB of image). */
+export const DECK_LOGO_MAX_CHARS = 100_000;
+
+/**
+ * A workload's deck branding (D-39). Every field is optional; anything left
+ * out keeps the platform default. Type sizes are not themeable: they are
+ * tied to DECK_LIMITS, which keep text inside each layout.
+ */
+export const DeckThemeSchema = z
+  .object({
+    /** Use a font installed where the deck is opened (Calibri, Arial, …). */
+    fontFace: z.string().trim().min(1).max(64).optional(),
+    colors: z
+      .object({
+        /** Titles, title-slide background, table headers. */
+        primary: hexColor,
+        /** Key messages, headline figures, accent bars. */
+        accent: hexColor,
+        /** Body text. */
+        text: hexColor,
+        /** Sources, page numbers, owner and timing lines. */
+        muted: hexColor,
+        /** Card and table-stripe backgrounds. */
+        light: hexColor,
+        /** Text on the title slide. */
+        white: hexColor,
+        /** Footer rule and table borders. */
+        rule: hexColor,
+      })
+      .partial()
+      .strict()
+      .optional(),
+    /** Shown top right on the title slide. */
+    logo: z
+      .object({
+        /** pptxgenjs data URI: "image/png;base64,…" or "image/jpeg;base64,…". */
+        data: z
+          .string()
+          .max(DECK_LOGO_MAX_CHARS, 'logo is too large — use an image under about 70 KB')
+          .regex(/^image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/, 'must be a PNG or JPEG data URI'),
+        /** Width in inches (the slide is 13.33 × 7.5 in). */
+        width: z.number().positive().max(4),
+        /** Height in inches. */
+        height: z.number().positive().max(2),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export type DeckTheme = z.infer<typeof DeckThemeSchema>;

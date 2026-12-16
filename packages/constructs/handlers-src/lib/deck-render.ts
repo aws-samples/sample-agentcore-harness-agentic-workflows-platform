@@ -16,13 +16,17 @@
  * - no images from file paths (the only image is an optional data-URI logo).
  */
 import PptxGenJS from 'pptxgenjs';
-import type { Deck, DeckSlide } from '@agentic-platform/plan-schema';
+import type { Deck, DeckSlide, DeckTheme } from '@agentic-platform/plan-schema';
 
 export const PPTX_CONTENT_TYPE =
   'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 
-/** Change brand colors, fonts or the logo here; nothing else needs editing. */
-export const DECK_THEME = {
+/**
+ * Platform default look. Workloads rebrand with a theme file (fonts, colours,
+ * logo) instead of editing this: see docs/slide-decks.md. Type sizes are
+ * deliberately not themeable; they are tied to DECK_LIMITS.
+ */
+export const DEFAULT_DECK_THEME = {
   /** Calibri has a metric-compatible substitute (Carlito), so layout holds in Keynote/LibreOffice. */
   fontFace: 'Calibri',
   colors: {
@@ -60,6 +64,27 @@ export const DECK_THEME = {
   logo: undefined as { data: string; w: number; h: number } | undefined,
 };
 
+export type ResolvedDeckTheme = typeof DEFAULT_DECK_THEME;
+
+/** Overlay a workload theme on the defaults; absent fields keep the default. */
+export function resolveDeckTheme(override?: DeckTheme): ResolvedDeckTheme {
+  return {
+    ...DEFAULT_DECK_THEME,
+    fontFace: override?.fontFace ?? DEFAULT_DECK_THEME.fontFace,
+    colors: { ...DEFAULT_DECK_THEME.colors, ...(override?.colors ?? {}) },
+    logo: override?.logo
+      ? { data: override.logo.data, w: override.logo.width, h: override.logo.height }
+      : undefined,
+  };
+}
+
+/**
+ * The theme of the deck being drawn. Set once per renderDeck call. Safe as a
+ * module variable because every add* call runs synchronously before the
+ * only await (pptx.write), so two renders can never interleave their drawing.
+ */
+let theme: ResolvedDeckTheme = DEFAULT_DECK_THEME;
+
 const SLIDE_W = 13.333;
 const SLIDE_H = 7.5;
 const MARGIN = 0.6;
@@ -82,8 +107,9 @@ interface RenderContext {
   deck: Deck;
 }
 
-/** Render a deck to .pptx bytes. */
-export async function renderDeck(deck: Deck): Promise<Buffer> {
+/** Render a deck to .pptx bytes, in the platform default look or a theme. */
+export async function renderDeck(deck: Deck, themeOverride?: DeckTheme): Promise<Buffer> {
+  theme = resolveDeckTheme(themeOverride);
   const pptx = new PptxGenJS();
   pptx.layout = 'LAYOUT_WIDE'; // must precede the first addSlide
   pptx.title = deck.title;
@@ -132,8 +158,8 @@ function renderSlide(context: RenderContext, s: Slide, slide: DeckSlide): void {
 
 function base(extra: Record<string, unknown> = {}): PptxGenJS.TextPropsOptions {
   return {
-    fontFace: DECK_THEME.fontFace,
-    color: DECK_THEME.colors.text,
+    fontFace: theme.fontFace,
+    color: theme.colors.text,
     margin: 0,
     valign: 'top',
     align: 'left',
@@ -149,9 +175,9 @@ function slideTitle(s: Slide, title: string): void {
       y: BOX.title.y,
       w: CONTENT_W,
       h: BOX.title.h,
-      fontSize: DECK_THEME.size.title,
+      fontSize: theme.size.title,
       bold: true,
-      color: DECK_THEME.colors.primary,
+      color: theme.colors.primary,
       valign: 'bottom',
     }),
   );
@@ -168,8 +194,8 @@ function slideMessage(s: Slide, message: string | undefined): void {
       y: BOX.message.y,
       w: CONTENT_W,
       h: BOX.message.h,
-      fontSize: DECK_THEME.size.message,
-      color: DECK_THEME.colors.accent,
+      fontSize: theme.size.message,
+      color: theme.colors.accent,
       valign: 'middle',
     }),
   );
@@ -200,9 +226,9 @@ function bulletParagraphs(items: string[], fontSize: number): PptxGenJS.TextProp
 export function bulletFontSize(items: string[]): number {
   const chars = items.reduce((sum, item) => sum + item.length, 0);
   if (items.length <= 4 && chars <= 320) {
-    return DECK_THEME.size.bodySparse;
+    return theme.size.bodySparse;
   }
-  return DECK_THEME.size.body;
+  return theme.size.body;
 }
 
 function footer(s: Slide, sources: string[], page: number, total: number): void {
@@ -211,7 +237,7 @@ function footer(s: Slide, sources: string[], page: number, total: number): void 
     y: BOX.rule.y,
     w: CONTENT_W,
     h: 0,
-    line: { color: DECK_THEME.colors.rule, width: 0.75 },
+    line: { color: theme.colors.rule, width: 0.75 },
   });
   if (sources.length > 0) {
     s.addText(
@@ -221,8 +247,8 @@ function footer(s: Slide, sources: string[], page: number, total: number): void 
         y: BOX.footer.y,
         w: CONTENT_W - 1.2,
         h: BOX.footer.h,
-        fontSize: DECK_THEME.size.footer,
-        color: DECK_THEME.colors.muted,
+        fontSize: theme.size.footer,
+        color: theme.colors.muted,
         valign: 'middle',
       }),
     );
@@ -234,8 +260,8 @@ function footer(s: Slide, sources: string[], page: number, total: number): void 
       y: BOX.footer.y,
       w: 1.0,
       h: BOX.footer.h,
-      fontSize: DECK_THEME.size.footer,
-      color: DECK_THEME.colors.muted,
+      fontSize: theme.size.footer,
+      color: theme.colors.muted,
       align: 'right',
       valign: 'middle',
     }),
@@ -245,14 +271,14 @@ function footer(s: Slide, sources: string[], page: number, total: number): void 
 // ── Layouts ────────────────────────────────────────────────────────────────
 
 function renderTitle(context: RenderContext, s: Slide, slide: SlideOf<'title'>): void {
-  s.background = { color: DECK_THEME.colors.primary };
+  s.background = { color: theme.colors.primary };
   s.addShape('rect', {
     x: MARGIN,
     y: 2.15,
     w: 1.2,
     h: 0.08,
-    fill: { color: DECK_THEME.colors.accent },
-    line: { color: DECK_THEME.colors.accent, width: 0 },
+    fill: { color: theme.colors.accent },
+    line: { color: theme.colors.accent, width: 0 },
   });
   s.addText(
     slide.title,
@@ -261,9 +287,9 @@ function renderTitle(context: RenderContext, s: Slide, slide: SlideOf<'title'>):
       y: 2.4,
       w: CONTENT_W,
       h: 1.6,
-      fontSize: DECK_THEME.size.titleSlide,
+      fontSize: theme.size.titleSlide,
       bold: true,
-      color: DECK_THEME.colors.white,
+      color: theme.colors.white,
     }),
   );
   if (slide.subtitle) {
@@ -274,8 +300,8 @@ function renderTitle(context: RenderContext, s: Slide, slide: SlideOf<'title'>):
         y: 4.1,
         w: CONTENT_W,
         h: 0.8,
-        fontSize: DECK_THEME.size.titleSlideSubtitle,
-        color: DECK_THEME.colors.light,
+        fontSize: theme.size.titleSlideSubtitle,
+        color: theme.colors.light,
       }),
     );
   }
@@ -287,16 +313,16 @@ function renderTitle(context: RenderContext, s: Slide, slide: SlideOf<'title'>):
       w: CONTENT_W,
       h: 0.4,
       fontSize: 14,
-      color: DECK_THEME.colors.light,
+      color: theme.colors.light,
     }),
   );
-  if (DECK_THEME.logo) {
+  if (theme.logo) {
     s.addImage({
-      data: DECK_THEME.logo.data,
-      x: SLIDE_W - MARGIN - DECK_THEME.logo.w,
+      data: theme.logo.data,
+      x: SLIDE_W - MARGIN - theme.logo.w,
       y: MARGIN,
-      w: DECK_THEME.logo.w,
-      h: DECK_THEME.logo.h,
+      w: theme.logo.w,
+      h: theme.logo.h,
       altText: 'Logo',
     });
   }
@@ -308,8 +334,8 @@ function renderSection(_context: RenderContext, s: Slide, slide: SlideOf<'sectio
     y: 0,
     w: 0.25,
     h: SLIDE_H,
-    fill: { color: DECK_THEME.colors.accent },
-    line: { color: DECK_THEME.colors.accent, width: 0 },
+    fill: { color: theme.colors.accent },
+    line: { color: theme.colors.accent, width: 0 },
   });
   s.addText(
     slide.title,
@@ -318,9 +344,9 @@ function renderSection(_context: RenderContext, s: Slide, slide: SlideOf<'sectio
       y: 3.0,
       w: CONTENT_W - 0.4,
       h: 1.2,
-      fontSize: DECK_THEME.size.section,
+      fontSize: theme.size.section,
       bold: true,
-      color: DECK_THEME.colors.primary,
+      color: theme.colors.primary,
       valign: 'middle',
     }),
   );
@@ -346,16 +372,16 @@ function renderTable(s: Slide, slide: SlideOf<'table'>): void {
     text: column,
     options: {
       bold: true,
-      color: DECK_THEME.colors.white,
-      fill: { color: DECK_THEME.colors.primary },
+      color: theme.colors.white,
+      fill: { color: theme.colors.primary },
     },
   }));
   const rows: PptxGenJS.TableRow[] = slide.rows.map((row, rowIndex) =>
     row.map((cell) => ({
       text: cell,
       options: {
-        color: DECK_THEME.colors.text,
-        ...(rowIndex % 2 === 1 ? { fill: { color: DECK_THEME.colors.light } } : {}),
+        color: theme.colors.text,
+        ...(rowIndex % 2 === 1 ? { fill: { color: theme.colors.light } } : {}),
       },
     })),
   );
@@ -365,11 +391,11 @@ function renderTable(s: Slide, slide: SlideOf<'table'>): void {
     w: CONTENT_W,
     colW: layout.colW,
     rowH: layout.rowH,
-    fontFace: DECK_THEME.fontFace,
+    fontFace: theme.fontFace,
     fontSize: layout.fontSize,
     valign: 'middle',
     margin: TABLE_CELL_MARGIN,
-    border: { type: 'solid', color: DECK_THEME.colors.rule, pt: 0.5 },
+    border: { type: 'solid', color: theme.colors.rule, pt: 0.5 },
     autoPage: false,
   });
 }
@@ -413,7 +439,7 @@ export function fitTable(
     const spare = colW.reduce((sum, w) => sum + Math.max(0, w - floor), 0);
     colW = colW.map((w) => (w < floor ? floor : w - ((w - floor) / spare) * deficit));
   }
-  const sizes = [DECK_THEME.size.table, DECK_THEME.size.tableDense, 12, 11];
+  const sizes = [theme.size.table, theme.size.tableDense, 12, 11];
   let layout: TableLayout | undefined;
   for (const fontSize of sizes) {
     const rowH = [columns, ...rows].map((row) => estimateRowHeight(row, colW, fontSize));
@@ -443,6 +469,12 @@ function renderMetrics(_context: RenderContext, s: Slide, slide: SlideOf<'metric
   const cardW = (CONTENT_W - gap * (count - 1)) / count;
   const y = 2.3;
   const h = 3.6;
+  // One size for every card, so the figures line up: the largest that keeps
+  // the longest value on one line (live: "49% to 42%" wrapped at 40 pt).
+  const valueSize = metricValueSize(
+    slide.metrics.map((metric) => metric.value),
+    cardW - 0.5,
+  );
   slide.metrics.forEach((metric, index) => {
     const x = MARGIN + index * (cardW + gap);
     s.addShape('roundRect', {
@@ -451,8 +483,8 @@ function renderMetrics(_context: RenderContext, s: Slide, slide: SlideOf<'metric
       w: cardW,
       h,
       rectRadius: 0.1,
-      fill: { color: DECK_THEME.colors.light },
-      line: { color: DECK_THEME.colors.light, width: 0 },
+      fill: { color: theme.colors.light },
+      line: { color: theme.colors.light, width: 0 },
     });
     s.addText(
       metric.value,
@@ -461,9 +493,9 @@ function renderMetrics(_context: RenderContext, s: Slide, slide: SlideOf<'metric
         y: y + 0.4,
         w: cardW - 0.5,
         h: 1.1,
-        fontSize: DECK_THEME.size.metricValue,
+        fontSize: valueSize,
         bold: true,
-        color: DECK_THEME.colors.accent,
+        color: theme.colors.accent,
         valign: 'middle',
       }),
     );
@@ -474,7 +506,7 @@ function renderMetrics(_context: RenderContext, s: Slide, slide: SlideOf<'metric
         y: y + 1.6,
         w: cardW - 0.5,
         h: 1.2,
-        fontSize: DECK_THEME.size.metricLabel,
+        fontSize: theme.size.metricLabel,
       }),
     );
     if (metric.source) {
@@ -485,12 +517,25 @@ function renderMetrics(_context: RenderContext, s: Slide, slide: SlideOf<'metric
           y: y + h - 0.6,
           w: cardW - 0.5,
           h: 0.4,
-          fontSize: DECK_THEME.size.footer,
-          color: DECK_THEME.colors.muted,
+          fontSize: theme.size.footer,
+          color: theme.colors.muted,
         }),
       );
     }
   });
+}
+
+/** Bold figures run about 0.55 em per character in Calibri/Arial. */
+const FIGURE_CHAR_EM = 0.55;
+
+/**
+ * Font size for the metric values on one slide: the theme size, reduced
+ * (not below 24 pt) until the longest value fits the card on one line.
+ */
+export function metricValueSize(values: string[], innerWidth: number): number {
+  const longest = Math.max(1, ...values.map((value) => value.length));
+  const fits = Math.floor((innerWidth * 72) / (longest * FIGURE_CHAR_EM));
+  return Math.max(24, Math.min(theme.size.metricValue, fits));
 }
 
 function renderComparison(s: Slide, slide: SlideOf<'comparison'>): void {
@@ -505,8 +550,8 @@ function renderComparison(s: Slide, slide: SlideOf<'comparison'>): void {
       y,
       w: colW,
       h: 0.06,
-      fill: { color: index === 0 ? DECK_THEME.colors.primary : DECK_THEME.colors.accent },
-      line: { color: index === 0 ? DECK_THEME.colors.primary : DECK_THEME.colors.accent, width: 0 },
+      fill: { color: index === 0 ? theme.colors.primary : theme.colors.accent },
+      line: { color: index === 0 ? theme.colors.primary : theme.colors.accent, width: 0 },
     });
     s.addText(
       side.heading,
@@ -515,20 +560,20 @@ function renderComparison(s: Slide, slide: SlideOf<'comparison'>): void {
         y: y + 0.15,
         w: colW,
         h: 0.6,
-        fontSize: DECK_THEME.size.comparisonHeading,
+        fontSize: theme.size.comparisonHeading,
         bold: true,
-        color: DECK_THEME.colors.primary,
+        color: theme.colors.primary,
         valign: 'middle',
       }),
     );
     s.addText(
-      bulletParagraphs(side.bullets, DECK_THEME.size.comparisonBody),
+      bulletParagraphs(side.bullets, theme.size.comparisonBody),
       base({
         x,
         y: y + 0.9,
         w: colW,
         h: BOX.bodyTall.h - 0.9,
-        fontSize: DECK_THEME.size.comparisonBody,
+        fontSize: theme.size.comparisonBody,
       }),
     );
   });
@@ -543,9 +588,9 @@ function blockLabel(s: Slide, text: string, x: number, y: number, w: number): vo
       y,
       w,
       h: 0.3,
-      fontSize: DECK_THEME.size.label,
+      fontSize: theme.size.label,
       bold: true,
-      color: DECK_THEME.colors.accent,
+      color: theme.colors.accent,
       charSpacing: 1,
       valign: 'middle',
     }),
@@ -562,16 +607,16 @@ function renderDecision(s: Slide, slide: SlideOf<'decision'>): void {
     y: panelY,
     w: CONTENT_W,
     h: panelH,
-    fill: { color: DECK_THEME.colors.light },
-    line: { color: DECK_THEME.colors.light, width: 0 },
+    fill: { color: theme.colors.light },
+    line: { color: theme.colors.light, width: 0 },
   });
   s.addShape('rect', {
     x: MARGIN,
     y: panelY,
     w: 0.12,
     h: panelH,
-    fill: { color: DECK_THEME.colors.accent },
-    line: { color: DECK_THEME.colors.accent, width: 0 },
+    fill: { color: theme.colors.accent },
+    line: { color: theme.colors.accent, width: 0 },
   });
   blockLabel(s, 'Recommendation', MARGIN + 0.4, panelY + 0.2, CONTENT_W - 0.6);
   s.addText(
@@ -581,22 +626,22 @@ function renderDecision(s: Slide, slide: SlideOf<'decision'>): void {
       y: panelY + 0.5,
       w: CONTENT_W - 0.7,
       h: panelH - 0.65,
-      fontSize: DECK_THEME.size.decision,
+      fontSize: theme.size.decision,
       bold: true,
-      color: DECK_THEME.colors.primary,
+      color: theme.colors.primary,
       valign: 'middle',
     }),
   );
   const evidenceY = panelY + panelH + 0.35;
   blockLabel(s, 'Why', MARGIN, evidenceY, CONTENT_W);
   s.addText(
-    bulletParagraphs(slide.evidence, DECK_THEME.size.evidence),
+    bulletParagraphs(slide.evidence, theme.size.evidence),
     base({
       x: MARGIN,
       y: evidenceY + 0.4,
       w: CONTENT_W,
       h: BOX.rule.y - (evidenceY + 0.4) - 0.15,
-      fontSize: DECK_THEME.size.evidence,
+      fontSize: theme.size.evidence,
     }),
   );
 }
@@ -616,24 +661,24 @@ function renderAsk(s: Slide, slide: SlideOf<'ask'>): void {
       y,
       w: cardW,
       h,
-      fill: { color: DECK_THEME.colors.light },
-      line: { color: DECK_THEME.colors.light, width: 0 },
+      fill: { color: theme.colors.light },
+      line: { color: theme.colors.light, width: 0 },
     });
     s.addShape('rect', {
       x,
       y,
       w: cardW,
       h: 0.08,
-      fill: { color: DECK_THEME.colors.primary },
-      line: { color: DECK_THEME.colors.primary, width: 0 },
+      fill: { color: theme.colors.primary },
+      line: { color: theme.colors.primary, width: 0 },
     });
     s.addShape('ellipse', {
       x: x + 0.3,
       y: y + 0.35,
       w: 0.6,
       h: 0.6,
-      fill: { color: DECK_THEME.colors.accent },
-      line: { color: DECK_THEME.colors.accent, width: 0 },
+      fill: { color: theme.colors.accent },
+      line: { color: theme.colors.accent, width: 0 },
     });
     s.addText(
       String(index + 1),
@@ -644,7 +689,7 @@ function renderAsk(s: Slide, slide: SlideOf<'ask'>): void {
         h: 0.6,
         fontSize: 20,
         bold: true,
-        color: DECK_THEME.colors.white,
+        color: theme.colors.white,
         align: 'center',
         valign: 'middle',
       }),
@@ -656,9 +701,9 @@ function renderAsk(s: Slide, slide: SlideOf<'ask'>): void {
         y: y + 1.2,
         w: cardW - 0.6,
         h: 1.9,
-        fontSize: DECK_THEME.size.ask,
+        fontSize: theme.size.ask,
         bold: true,
-        color: DECK_THEME.colors.primary,
+        color: theme.colors.primary,
       }),
     );
     const meta: PptxGenJS.TextProps[] = [];
@@ -676,8 +721,8 @@ function renderAsk(s: Slide, slide: SlideOf<'ask'>): void {
           y: y + h - 1.1,
           w: cardW - 0.6,
           h: 0.8,
-          fontSize: DECK_THEME.size.askMeta,
-          color: DECK_THEME.colors.muted,
+          fontSize: theme.size.askMeta,
+          color: theme.colors.muted,
           valign: 'bottom',
         }),
       );
@@ -695,15 +740,15 @@ function renderSources(s: Slide, slide: SlideOf<'sources'>): void {
     s.addText(
       items.map((item) => ({
         text: item,
-        options: { fontSize: DECK_THEME.size.sources, paraSpaceAfter: 4, breakLine: true },
+        options: { fontSize: theme.size.sources, paraSpaceAfter: 4, breakLine: true },
       })),
       base({
         x: MARGIN + index * (colW + gap),
         y: BOX.bodyTall.y,
         w: colW,
         h: BOX.bodyTall.h,
-        fontSize: DECK_THEME.size.sources,
-        color: DECK_THEME.colors.text,
+        fontSize: theme.size.sources,
+        color: theme.colors.text,
       }),
     );
   });

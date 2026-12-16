@@ -21,12 +21,14 @@ import { GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import {
   DECK_GENERATOR_AGENT_NAME,
+  DeckThemeSchema,
   artifactKeys,
   parseDeckOutline,
   reportVersionsOf,
   tableKeys,
   unmatchedFigures,
   type DeckStatus,
+  type DeckTheme,
 } from '@agentic-platform/plan-schema';
 import {
   ddb,
@@ -124,7 +126,7 @@ export async function handler(event: DeckJobEvent): Promise<void> {
     }
 
     const warnings = unmatchedFigures(parsed.deck, report);
-    const pptx = await renderDeck(parsed.deck);
+    const pptx = await renderDeck(parsed.deck, await loadDeckTheme(tableName));
     const artifactKey = artifactKeys.deckPptx(workflowId, runId, version);
     const jsonKey = artifactKeys.deckJson(workflowId, runId, version);
     await s3.send(
@@ -164,6 +166,34 @@ export async function handler(event: DeckJobEvent): Promise<void> {
     }).catch((recordError: unknown) => {
       console.error('generate-deck: could not record the failure', { runId, version, jobId, recordError });
     });
+  }
+}
+
+/**
+ * The workload's deck theme, seeded by every deploy from its theme file
+ * (CONFIG/DECK_THEME). Branding must never fail a deck: a missing, empty or
+ * invalid record renders in the platform default look.
+ */
+export async function loadDeckTheme(tableName: string): Promise<DeckTheme | undefined> {
+  try {
+    const record = await ddb.send(
+      new GetCommand({ TableName: tableName, Key: tableKeys.deckTheme() }),
+    );
+    const raw = record.Item?.theme;
+    if (typeof raw !== 'string' || raw.trim() === '' || raw.trim() === '{}') {
+      return undefined;
+    }
+    const parsed = DeckThemeSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) {
+      console.warn('generate-deck: ignoring an invalid deck theme', {
+        issues: parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`),
+      });
+      return undefined;
+    }
+    return parsed.data;
+  } catch (error) {
+    console.warn('generate-deck: could not load the deck theme; using the default', { error });
+    return undefined;
   }
 }
 

@@ -34,6 +34,7 @@ import {
   DYNAMIC_AGENT_NAME,
   GatewayMcpServerTarget,
   GatewayToolTarget,
+  loadDeckThemeFile,
   loadWorkloadManifest,
 } from '@agentic-platform/constructs';
 import type { CatalogModel } from '@agentic-platform/plan-schema';
@@ -75,6 +76,12 @@ export interface MarketingWorkflowStackProps extends StackProps {
    * (plans may then use only the manifest's workers).
    */
   readonly workloadFile?: string;
+  /**
+   * Slide deck branding: a theme JSON file (font, colours, logo) for the
+   * "Generate deck" button. Omit for the default look. See
+   * docs/slide-decks.md and deck-theme.example.json.
+   */
+  readonly deckThemeFile?: string;
   /**
    * Workload name (resource tags, KMS key description, CloudWatch dashboard
    * name). Default 'marketing-workflow'. Dashboard names are account-global,
@@ -276,6 +283,7 @@ export class MarketingWorkflowStack extends Stack {
       maxConcurrency: 3, // demo-friendly Bedrock quota posture
       ...(props.removalPolicy ? { removalPolicy: props.removalPolicy } : {}),
       ...(props.alarmEmail ? { alarmEmail: props.alarmEmail } : {}),
+      ...(props.deckThemeFile ? { deckTheme: loadDeckThemeFile(props.deckThemeFile) } : {}),
     });
 
     // ── API + web app ───────────────────────────────────────────────────

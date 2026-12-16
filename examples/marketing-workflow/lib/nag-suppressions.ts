@@ -219,7 +219,7 @@ export function applyNagSuppressions(stack: Stack): void {
   familyByPath(
     family(
       'config seed policies',
-      /^Workload\/(AgentConfigSeed-[^/]+|WorkerCatalogSeed)\/CustomResourcePolicy\/Resource$/,
+      /^Workload\/(AgentConfigSeed-[^/]+|WorkerCatalogSeed|DeckThemeSeed)\/CustomResourcePolicy\/Resource$/,
     ),
     [
       {

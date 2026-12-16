@@ -11,7 +11,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/bundle-handlers.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "preview-deck": "node scripts/preview-deck.mjs"
   },
   "dependencies": {
     "@agentic-platform/plan-schema": "0.1.0",
