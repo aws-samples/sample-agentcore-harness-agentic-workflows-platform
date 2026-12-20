@@ -257,17 +257,60 @@ export type ParseDeckResult =
   | { ok: true; deck: Deck }
   | { ok: false; issues: string[] };
 
-const MARKER = /^\s*===\s*slide\s*:\s*([A-Za-z-]+)\s*(?:===)?\s*$/;
+// Matched against a trimmed line. No two adjacent parts can match the same
+// characters, so matching is linear (CodeQL js/polynomial-redos).
+const MARKER = /^===\s*slide\s*:\s*([A-Za-z-]+)(?:\s*===)?$/;
 const FIELD = /^\s*(title|subtitle|message|decision|sources|notes|left|right)\s*:\s*(.*)$/i;
 const BULLET = /^\s*[-*•]\s+(.*)$/;
 const TABLE_ROW = /^\s*\|(.*)\|\s*$/;
 const TABLE_SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
 
+/**
+ * Replace Markdown links and images with their text in one linear pass:
+ * "[text](url)" → "text", "![alt](url)" → "alt". Anything else, including
+ * citation markers such as "[2]", is kept. A scanner rather than a regex:
+ * the regex form backtracks polynomially on crafted model output.
+ */
+export function stripLinks(value: string): string {
+  let out = '';
+  let i = 0;
+  // Index of the first "]" / ")" at or after the scan position, cached so
+  // runs of "[" never rescan the same span.
+  let close = -2;
+  let paren = -2;
+  while (i < value.length) {
+    const open = value.indexOf('[', i);
+    if (open === -1) {
+      break;
+    }
+    if (close < open) {
+      close = value.indexOf(']', open + 1);
+    }
+    if (close === -1) {
+      break; // no "]" left, so no link can start after this point
+    }
+    const isImage = open > 0 && value[open - 1] === '!';
+    const text = value.slice(open + 1, close);
+    if (value[close + 1] === '(' && !text.includes('[') && (text.length > 0 || isImage)) {
+      if (paren < close + 2) {
+        paren = value.indexOf(')', close + 2);
+      }
+      if (paren === -1) {
+        break; // no ")" left, so no later link can close either
+      }
+      out += value.slice(i, isImage ? open - 1 : open) + text;
+      i = paren + 1;
+      continue;
+    }
+    out += value.slice(i, open + 1);
+    i = open + 1;
+  }
+  return out + value.slice(i);
+}
+
 /** Remove inline Markdown emphasis, code and links; keep citation markers. */
 export function stripInlineMarkdown(value: string): string {
-  return value
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\((?:[^)]*)\)/g, '$1')
+  return stripLinks(value)
     .replace(/`+([^`]*)`+/g, '$1')
     .replace(/(\*\*|__)(.+?)\1/g, '$2')
     .replace(/(^|[^\w*])\*(?!\s)([^*]+?)\*(?!\w)/g, '$1$2')
@@ -276,10 +319,21 @@ export function stripInlineMarkdown(value: string): string {
     .trim();
 }
 
-function stripWrappingFence(raw: string): string {
+/** Unwrap one ```lang … ``` fence around the whole reply (string ops, no regex). */
+export function stripWrappingFence(raw: string): string {
   const trimmed = raw.trim();
-  const fenced = /^```[A-Za-z]*\s*\n([\s\S]*?)\n?```\s*$/.exec(trimmed);
-  return fenced?.[1] ?? trimmed;
+  if (!trimmed.startsWith('```') || !trimmed.endsWith('```') || trimmed.length < 6) {
+    return trimmed;
+  }
+  const firstNewline = trimmed.indexOf('\n');
+  if (firstNewline === -1) {
+    return trimmed;
+  }
+  // The opening line may name a language ("```text"), nothing else.
+  if (!/^[A-Za-z]*$/.test(trimmed.slice(3, firstNewline).trim())) {
+    return trimmed;
+  }
+  return trimmed.slice(firstNewline + 1, trimmed.length - 3).replace(/\n$/, '');
 }
 
 function splitCells(row: string): string[] {
@@ -311,7 +365,7 @@ export function parseDeckOutline(
   const lines = stripWrappingFence(raw).split(/\r?\n/);
   const blocks: RawBlock[] = [];
   for (const line of lines) {
-    const marker = MARKER.exec(line);
+    const marker = MARKER.exec(line.trim());
     if (marker) {
       blocks.push({
         layout: marker[1]!.toLowerCase(),

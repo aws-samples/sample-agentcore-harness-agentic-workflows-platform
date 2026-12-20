@@ -4,6 +4,8 @@ import {
   deckOutlineFormatSpec,
   parseDeckOutline,
   stripInlineMarkdown,
+  stripLinks,
+  stripWrappingFence,
   unmatchedFigures,
   type Deck,
 } from '../src/deck';
@@ -348,6 +350,46 @@ describe('stripInlineMarkdown', () => {
   });
   it('leaves arithmetic and snake_case alone', () => {
     expect(stripInlineMarkdown('2 * 3 = 6 for report_generator')).toBe('2 * 3 = 6 for report_generator');
+  });
+});
+
+describe('linear-time parsing of untrusted model output (CodeQL js/polynomial-redos)', () => {
+  const quick = (fn: () => unknown) => {
+    const start = performance.now();
+    fn();
+    return performance.now() - start;
+  };
+
+  it('strips links and images like the Markdown it replaces', () => {
+    expect(stripLinks('see [Wine Australia](https://x.y/a) and ![logo](l.png) [2]')).toBe(
+      'see Wine Australia and logo [2]',
+    );
+    expect(stripLinks('[2] and [3] stay; [](x) stays; ![](i.png) goes')).toBe(
+      '[2] and [3] stay; [](x) stays;  goes',
+    );
+    expect(stripLinks('unclosed [link](https://x and [4]')).toBe('unclosed [link](https://x and [4]');
+    expect(stripLinks('[a [b](u) c]')).toBe('[a b c]');
+  });
+
+  it('unwraps a fence only when it wraps the whole reply', () => {
+    expect(stripWrappingFence('```text\n=== slide: title\n```')).toBe('=== slide: title');
+    expect(stripWrappingFence('```\na\nb\n```')).toBe('a\nb');
+    expect(stripWrappingFence('intro\n```\na\n```')).toBe('intro\n```\na\n```');
+    expect(stripWrappingFence('```not a lang!\na\n```')).toBe('```not a lang!\na\n```');
+  });
+
+  it('handles the inputs CodeQL reported in milliseconds', () => {
+    const n = 50_000;
+    expect(quick(() => stripInlineMarkdown('![\\'.repeat(n)))).toBeLessThan(200);
+    expect(quick(() => stripInlineMarkdown('![](' .repeat(n)))).toBeLessThan(200);
+    expect(quick(() => stripInlineMarkdown('['.repeat(n) + ']'))).toBeLessThan(200);
+    expect(quick(() => parseDeckOutline('```\n' + '\n '.repeat(n), meta))).toBeLessThan(500);
+    expect(quick(() => parseDeckOutline('===slide:-' + ' '.repeat(n) + 'x', meta))).toBeLessThan(500);
+  });
+
+  it('still reads markers with spacing and a trailing ===', () => {
+    const deck = expectOk(validOutline.replace('=== slide: table', '   ===slide :table ===  '));
+    expect(deck.slides[2]!.layout).toBe('table');
   });
 });
 
