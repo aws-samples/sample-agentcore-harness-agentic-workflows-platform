@@ -91,7 +91,7 @@ Three behaviors worth knowing, all learned from live incidents:
 ## Tool config: platform catalog, per-workload gateway
 
 - **Platform ships the catalog** — target constructs (`GatewayMcpServerTarget` for federated hosted MCP servers, `GatewayToolTarget` for executor Lambdas) plus the executor implementations in `packages/tools/` and `tools-py/`. Any workload picks from this menu.
-- **Each workload hosts its own gateway** and attaches only the targets it needs, wired to its own secret prefix. A workload can instead attach to another workload's gateway via `gatewayArn?` for shared quotas (how `examples/second-workload` reuses the marketing workflow's tools).
+- **Each workload hosts its own gateway** and attaches only the targets it needs, wired to its own secret prefix. A workload can host more than one gateway to keep restricted tools away from most agents; see [Put tools on a second gateway](#put-tools-on-a-second-gateway). A workload can instead attach to another workload's gateway via `gatewayArn?` for shared quotas (how `examples/second-workload` reuses the marketing workflow's tools).
 
 Tool access narrows at three levels: **gateway** (which targets the stack instantiates), **agent** (each harness's `allowedTools` and capability tools like browser/code interpreter), and **task** (the planner scopes each step's `allowedTools`; plan validation rejects anything outside the agent's list). Note the third level is validation + planner discipline today: the service-side per-tool runtime filter is disabled pending an AgentCore fix (decision D-24), and Cedar scoping is recorded intent pending PolicyEngine wiring. Dynamic agents run on one `dynamic_agent` harness that carries every tool (the default gateway, the browser and the code interpreter); the `tools` list the planner chooses for each one is prompt guidance only, not a grant or a filter (D-24, D-07, D-34).
 
@@ -158,13 +158,55 @@ The gateway turns each target's tools into MCP tools named `<target-name>___<too
 
 ### Steps for any new tool
 
-1. **Add the target** to the workload stack (`examples/marketing-workflow/lib/marketing-workflow-stack.ts`), using one of the three subsections below.
+1. **Add the target** to the workload stack (`examples/marketing-workflow/lib/marketing-workflow-stack.ts`), using one of the three subsections below. Add it to the default gateway, or to a [second gateway](#put-tools-on-a-second-gateway) if only some agents may reach it.
 2. **Grant it to agents** in `workload.yaml`: add the tool name to the `allowedTools` of each worker that should use it, and to `dynamic_agent`'s list if dynamic agents may use it. The worker catalog, planner input, plan validation, Settings badges and plan editor all derive from these lists, so nothing else needs editing.
 3. **Record the Cedar scope** on the target (`cedarScope`: the agent names allowed to call it, including `dynamic_agent`). Cedar is not enforced yet (D-07), so this is recorded intent.
 4. **Update the stack test.** `marketing-workflow-stack.test.ts` asserts an exact `AWS::BedrockAgentCore::GatewayTarget` count. The stack-wide D-10 guard must keep passing: a target adds gateway and tool permissions, never control-plane ones.
 5. **Build, test and deploy**: `npm run build`, `npm test`, then `cdk deploy` with your usual context.
 
-**Every harness on a gateway can reach every tool on it.** Harness `allowedTools` must stay `['*']` (D-24), so the per-agent lists in `workload.yaml` steer the planner and validation but are not a runtime filter. Put a tool that only some agents should ever reach (for example, a knowledge base of restricted documents) on its own gateway, and attach that gateway only to those harnesses.
+**Every harness on a gateway can reach every tool on it.** Harness `allowedTools` must stay `['*']` (D-24), so the per-agent lists in `workload.yaml` steer the planner and validation but are not a runtime filter. Put a tool that only some agents should ever reach (for example, a knowledge base of restricted documents) on its own gateway, and attach that gateway only to those harnesses, as described in [Put tools on a second gateway](#put-tools-on-a-second-gateway).
+
+### Put tools on a second gateway
+
+Use a second gateway for tools that only some agents may reach, such as internal sources (knowledge bases, Jira, Confluence, Slack). Isolation works per gateway: an agent either has the gateway attached or it does not. The manifest loader already resolves named gateways, so no platform construct code changes. The steps below use `additional-gateway` as the gateway name; the reference workload's gateway is `marketing-tools`, bound as `default`.
+
+1. **Create or import the gateway in the workload stack.** It must use the IAM authorizer, like the default gateway: harnesses call gateways with SigV4 (`bedrock-agentcore:InvokeGateway`), so a gateway with a JWT inbound authorizer (Cognito or another OAuth provider) rejects them.
+   - **New gateway (preferred).** Define it in CDK so the gateway and its targets stay in code (D-10), then add targets to it exactly as for the default gateway:
+
+     ```ts
+     const additionalGateway = new agentcore.Gateway(this, 'AdditionalGateway', {
+       gatewayName: 'additional-gateway',
+       authorizerConfiguration: new agentcore.IamAuthorizer(),
+     });
+     ```
+
+   - **Existing gateway created outside this stack.** Import it with `agentcore.Gateway.fromGatewayAttributes(this, 'AdditionalGateway', { gatewayArn, gatewayId, gatewayName, role })`, passing the values in through CDK context rather than hard-coding them. Its targets and its service role's permissions are then managed outside this repository.
+2. **Bind it by name** in the stack's `loadWorkloadManifest` call. The key is the name `workload.yaml` uses. An unknown name fails synth and lists the names the stack provides.
+
+   ```ts
+   { gateways: { default: gateway.gatewayArn, 'additional-gateway': additionalGateway.gatewayArn } }
+   ```
+
+3. **Attach it to agents** in `workload.yaml` as an extra `gateway` entry, listing that gateway's tool names:
+
+   ```yaml
+   - name: product_expert
+     tools:
+       - gateway: default
+         allowedTools: [tavily_search]
+       - gateway: additional-gateway
+         allowedTools: [policy_search]   # exact tool names on additional-gateway
+   ```
+
+   `HarnessAgent` renders each gateway entry as its own harness tool and grants `bedrock-agentcore:InvokeGateway` on that gateway's ARN only. Always list the tool names: the worker catalog the planner reads, plan validation and the Settings badges come from `allowedTools`. An entry without them shows a generic `gateway` badge, and the planner cannot assign those tools to tasks by name. The planner itself needs no gateway, because it plans from the worker catalog and never calls tools.
+4. **Decide whether dynamic agents get it.** In the reference workload `dynamic_agent` attaches only the default gateway.
+   - Leave `additional-gateway` off `dynamic_agent` to limit internal data to system agents, whose prompts are reviewed in code. Describe the internal-data capability in those agents' `description`, so the planner routes such steps to them.
+   - Add it to `dynamic_agent` (with the tool names in its `allowedTools`) to give every planner-defined agent access. That includes agents a `replan-each-run` workflow creates on a schedule without review, an accepted risk recorded in D-34.
+
+   Record the choice in `docs/decisions.md`.
+5. **Update the stack test and Cedar scope.** `marketing-workflow-stack.test.ts` asserts exact counts of `AWS::BedrockAgentCore::Gateway` (1) and `AWS::BedrockAgentCore::GatewayTarget` resources, so a gateway defined in CDK and its targets change both. The stack-wide D-10 guard must keep passing. Set `cedarScope` on the new targets to the agents that attach the gateway.
+
+**Keep tool names unique across gateways.** The worker catalog and plan validation use bare tool names, and the per-task tool-call audit strips everything up to the last `___`. If two gateways expose a tool with the same name (for example, two knowledge base targets that both expose `Retrieve`), the platform cannot tell them apart.
 
 ### Lambda function target (your own code)
 
@@ -249,7 +291,7 @@ Use this to let agents search documents you have ingested into an **Amazon Bedro
 
   The `*` grant will also need a cdk-nag `AwsSolutions-IAM5` suppression with this reason, in the same path-scoped style as the existing ones (D-38).
 - **What the agent can set.** The administrator fixes the knowledge base ID and retrieval settings in `parameterValues`. To let the agent set more, such as `numberOfResults` or a metadata `filter`, expose those fields with `parameterOverrides`. Anything you expose, the model can set to any value.
-- **Per-user access control is not available here.** The gateway does not fill the knowledge base's `userContext` from the caller's identity, and workflow tasks run as the harness, not as a person. Treat everything in the knowledge base as readable by every agent on that gateway, and use a separate gateway (see [Steps for any new tool](#steps-for-any-new-tool)) for restricted content.
+- **Per-user access control is not available here.** The gateway does not fill the knowledge base's `userContext` from the caller's identity, and workflow tasks run as the harness, not as a person. Treat everything in the knowledge base as readable by every agent on that gateway, and use a separate gateway (see [Put tools on a second gateway](#put-tools-on-a-second-gateway)) for restricted content.
 - **Grant it in `workload.yaml`** as `Retrieve` (and `AgenticRetrieveStream`). Two open points to check on your test stack: that the platform's tool-name handling resolves these names correctly, and what happens if two knowledge base targets on one gateway both expose a `Retrieve` tool. Until that is checked, use one knowledge base target per gateway.
 
 Reference: [Amazon Bedrock Managed Knowledge Bases as Connector Target](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-target-connector-managed-kb.html), [Define the gateway target configuration](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-add-target-api-target-config.html), [Connect to your knowledge base through AgentCore Gateway](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-gateway-target.html).
