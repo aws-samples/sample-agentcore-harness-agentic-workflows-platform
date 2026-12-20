@@ -1,0 +1,144 @@
+{
+  "title": "Australian wine market brief",
+  "subtitle": "Premiumisation, no/low and competitor moves",
+  "asOf": "2026-12-16",
+  "sourceReportVersion": 2,
+  "slides": [
+    {
+      "layout": "title",
+      "title": "Australian wine market brief",
+      "subtitle": "Premiumisation, no/low and competitor moves",
+      "notes": "Open with the decision we need.",
+      "sources": []
+    },
+    {
+      "layout": "bullets",
+      "title": "Premium red is growing while mainstream volume declines",
+      "message": "Shift spend to the premium tier before the next quarter",
+      "bullets": [
+        "Premium red value grew 12% year on year [2]",
+        "Mainstream volume fell 4% [3]"
+      ],
+      "notes": "Lead with the 12% figure.",
+      "sources": [
+        "[2]",
+        "[3]"
+      ]
+    },
+    {
+      "layout": "table",
+      "title": "Three competitors moved on price this quarter",
+      "columns": [
+        "Competitor",
+        "Move",
+        "Market"
+      ],
+      "rows": [
+        [
+          "Brand A",
+          "Cut RRP 10%",
+          "AU"
+        ],
+        [
+          "Brand B",
+          "Launched no/low line",
+          "UK"
+        ]
+      ],
+      "sources": [
+        "[4]"
+      ]
+    },
+    {
+      "layout": "metrics",
+      "title": "Premiumisation is the dominant signal",
+      "metrics": [
+        {
+          "value": "12%",
+          "label": "Premium red value growth",
+          "source": "Report §2"
+        },
+        {
+          "value": "$4.5bn",
+          "label": "Category value"
+        }
+      ],
+      "sources": []
+    },
+    {
+      "layout": "section",
+      "title": "Recommendations",
+      "sources": []
+    },
+    {
+      "layout": "comparison",
+      "title": "Risks cluster in grocery while gifting offers upside",
+      "left": {
+        "heading": "Risks",
+        "bullets": [
+          "Grocery price pressure"
+        ]
+      },
+      "right": {
+        "heading": "Opportunities",
+        "bullets": [
+          "Direct-to-consumer gifting"
+        ]
+      },
+      "sources": []
+    },
+    {
+      "layout": "bullets",
+      "title": "Three actions for the next quarter",
+      "bullets": [
+        "Reprice the premium range",
+        "Pilot a gifting bundle",
+        "Track no/low weekly"
+      ],
+      "sources": []
+    },
+    {
+      "layout": "decision",
+      "title": "We should back Shiraz above A$35 this financial year",
+      "decision": "Shift promotional spend to the A$35+ tier from Q3",
+      "evidence": [
+        "A$35+ Shiraz value grew 12% [2]",
+        "Mainstream volume fell 4% [3]"
+      ],
+      "notes": "This is the one decision we are asking for today.",
+      "sources": [
+        "[2]",
+        "[3]"
+      ]
+    },
+    {
+      "layout": "ask",
+      "title": "We need three things from leadership this month",
+      "asks": [
+        {
+          "ask": "Approve the brand data pack",
+          "owner": "Brand Marketing",
+          "due": "Within 2 weeks"
+        },
+        {
+          "ask": "Fund the retail price audit",
+          "owner": "Trade Marketing"
+        },
+        {
+          "ask": "Confirm the A$35+ target segment"
+        }
+      ],
+      "sources": []
+    },
+    {
+      "layout": "sources",
+      "title": "Sources",
+      "items": [
+        "[2] Wine Australia export report",
+        "[3] IWSR market data",
+        "[4] Retail scan"
+      ],
+      "sources": []
+    }
+  ]
+}

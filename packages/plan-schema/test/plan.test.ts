@@ -543,7 +543,7 @@ describe('dynamic agents', () => {
       ]);
     });
 
-    it.each(['planner', 'report_chat', 'dynamic_agent'])(
+    it.each(['planner', 'report_chat', 'dynamic_agent', 'deck_generator'])(
       'flags a name that clashes with the reserved name %s',
       (name) => {
         const issues = validatePlanAgainstCatalog(

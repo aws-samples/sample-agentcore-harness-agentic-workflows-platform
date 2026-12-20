@@ -130,7 +130,7 @@ export function applyNagSuppressions(stack: Stack): void {
   familyByPath(
     family(
       'platform lambda policies',
-      /^(Workload\/Workflow\/[A-Za-z]+Fn|Api\/(PlannerJobFn|RouterFn|ChatStreamFn))\/ServiceRole\/DefaultPolicy\/Resource$/,
+      /^(Workload\/Workflow\/[A-Za-z]+Fn|Workload\/DeckJob\/Fn|Api\/(PlannerJobFn|RouterFn|ChatStreamFn))\/ServiceRole\/DefaultPolicy\/Resource$/,
     ),
     [
       {
@@ -158,6 +158,14 @@ export function applyNagSuppressions(stack: Stack): void {
         id: 'AwsSolutions-IAM5',
         appliesTo: [rx(/^Resource::<[A-Za-z0-9]+Artifacts[A-Za-z0-9]*\.Arn>\/\*$/)],
         reason: 'Objects in the single artifacts bucket.',
+      },
+      {
+        id: 'AwsSolutions-IAM5',
+        appliesTo: [
+          rx(/^Resource::<[A-Za-z0-9]+Artifacts[A-Za-z0-9]*\.Arn>\/artifacts\/\*\/(report\*\.md|deck\.v\*)$/),
+        ],
+        reason:
+          'Deck job (D-39): reads report versions and writes deck files only, under artifacts/<workflow>/<run>/ in the single artifacts bucket.',
       },
       {
         id: 'AwsSolutions-IAM5',
@@ -211,7 +219,7 @@ export function applyNagSuppressions(stack: Stack): void {
   familyByPath(
     family(
       'config seed policies',
-      /^Workload\/(AgentConfigSeed-[^/]+|WorkerCatalogSeed)\/CustomResourcePolicy\/Resource$/,
+      /^Workload\/(AgentConfigSeed-[^/]+|WorkerCatalogSeed|DeckThemeSeed)\/CustomResourcePolicy\/Resource$/,
     ),
     [
       {
@@ -328,7 +336,7 @@ export function applyNagSuppressions(stack: Stack): void {
   familyByPath(
     family(
       'platform functions',
-      /^(NewsSearchFn|SocialSearchFn|CurrencyRatesFn|Api\/(PlannerJobFn|RouterFn|ChatStreamFn)|Workload\/Workflow\/[A-Za-z]+Fn|Workload\/MemoryJanitor\/(OnEvent|IsComplete))\/Resource$/,
+      /^(NewsSearchFn|SocialSearchFn|CurrencyRatesFn|Api\/(PlannerJobFn|RouterFn|ChatStreamFn)|Workload\/Workflow\/[A-Za-z]+Fn|Workload\/DeckJob\/Fn|Workload\/MemoryJanitor\/(OnEvent|IsComplete))\/Resource$/,
       isFunction,
     ),
     [{ id: 'AwsSolutions-L1', reason: L1_PLATFORM_REASON }],

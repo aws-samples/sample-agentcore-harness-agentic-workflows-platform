@@ -18,5 +18,10 @@
   "devDependencies": {
     "aws-cdk": "^2.1149.0",
     "playwright": "^1.62.1"
+  },
+  "overrides": {
+    "pptxgenjs": {
+      "image-size": "^2.0.3"
+    }
   }
 }

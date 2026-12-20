@@ -29,6 +29,10 @@ for (const entry of entries) {
     format: 'cjs',
     sourcemap: false,
     logLevel: 'warning',
+    // pptxgenjs (generate-deck) has a guarded `require('sizeof')` on its
+    // image-from-file-path branch, which the deck renderer never takes.
+    // Leave it unresolved instead of failing the bundle.
+    external: ['sizeof'],
   });
 }
 console.log(`Bundled ${entries.length} handler(s) into dist/handlers/.`);

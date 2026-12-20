@@ -11,7 +11,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/bundle-handlers.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "preview-deck": "node scripts/preview-deck.mjs"
   },
   "dependencies": {
     "@agentic-platform/plan-schema": "0.1.0",
@@ -31,6 +32,8 @@
     "aws-cdk-lib": "^2.278.0",
     "constructs": "^10.4.0",
     "esbuild": "^0.25.0",
+    "jszip": "^3.10.2",
+    "pptxgenjs": "^4.0.1",
     "typescript": "^5.6.0",
     "vitest": "^5.1.2"
   }

@@ -1,5 +1,5 @@
 import { App, RemovalPolicy, Stack } from 'aws-cdk-lib';
-import { Match, Template } from 'aws-cdk-lib/assertions';
+import { Annotations, Match, Template } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
 import { AgenticFoundation } from '../src/agentic-foundation';
 import type { AgenticFoundationProps } from '../src/agentic-foundation';
@@ -421,5 +421,156 @@ describe('dynamic_agent reservation', () => {
     expect(policies).not.toContain('states:CreateStateMachine');
     expect(policies).not.toContain('iam:CreateRole');
     expect(policies).not.toContain('lambda:CreateFunction');
+  });
+});
+
+describe('deck_generator and the deck job (D-39)', () => {
+  function synthWithDeck(extra: Partial<HarnessConfigInput> = {}) {
+    const stack = new Stack(new App(), 'DeckStack');
+    const foundation = new AgenticFoundation(stack, 'Workload', {
+      workloadName: 'w',
+      defaultModelId: MODEL_ID,
+      agents: [
+        { name: 'report_generator', instructions: 'Assemble research briefs.' },
+        { name: 'deck_generator', instructions: 'Turn a report into slides.', ...extra },
+      ],
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    return { foundation, template: Template.fromStack(stack) };
+  }
+
+  function deckJobPolicy(template: Template): string {
+    const policies = template.findResources('AWS::IAM::Policy');
+    const entry = Object.entries(policies).find(([id]) => id.startsWith('WorkloadDeckJobFn'));
+    expect(entry).toBeDefined();
+    return JSON.stringify(entry![1]);
+  }
+
+  it('reserves deck_generator: exposed, seeded, excluded from the worker catalog', () => {
+    const { foundation } = synthWithDeck();
+    expect(foundation.deckGenerator?.harnessName).toBe('deck_generator');
+    expect(foundation.workflow.workerArns).not.toHaveProperty('deck_generator');
+    expect(foundation.workflow.workerCatalog.map((worker) => worker.name)).not.toContain(
+      'deck_generator',
+    );
+    expect(foundation.agents).toHaveProperty('deck_generator');
+    expect(foundation.deckJob).toBeDefined();
+  });
+
+  it('creates the deck job with no async retries, the harness ARN and bounded logs', () => {
+    const { template } = synthWithDeck();
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      Description: Match.stringLikeRegexp('report version → slide deck'),
+      Timeout: 600,
+      MemorySize: 1024,
+      TracingConfig: { Mode: 'Active' },
+      Environment: {
+        Variables: Match.objectLike({
+          DECK_HARNESS_ARN: Match.anyValue(),
+          TABLE_NAME: Match.anyValue(),
+          BUCKET_NAME: Match.anyValue(),
+        }),
+      },
+    });
+    template.hasResourceProperties('AWS::Lambda::EventInvokeConfig', {
+      MaximumRetryAttempts: 0,
+    });
+  });
+
+  it('scopes the deck job to report reads, deck writes and the one deck harness (D10)', () => {
+    const { template } = synthWithDeck();
+    const policy = deckJobPolicy(template);
+    expect(policy).toContain('/artifacts/*/report*.md');
+    expect(policy).toContain('/artifacts/*/deck.v*');
+    expect(policy).toContain('bedrock-agentcore:InvokeHarness');
+    expect(policy).toContain('bedrock-agentcore:InvokeAgentRuntime');
+    // Writes only under the deck pattern: no bucket-wide PutObject.
+    const statements = (
+      JSON.parse(policy) as {
+        Properties: { PolicyDocument: { Statement: Array<{ Action: string | string[]; Resource: unknown }> } };
+      }
+    ).Properties.PolicyDocument.Statement;
+    const putStatements = statements.filter((statement) =>
+      ([] as string[]).concat(statement.Action).some((action) => action.startsWith('s3:Put')),
+    );
+    expect(putStatements.length).toBeGreaterThan(0);
+    for (const statement of putStatements) {
+      expect(JSON.stringify(statement.Resource)).toContain('/artifacts/*/deck.v*');
+    }
+    // The harness grant names only the deck harness.
+    const harnessStatement = statements.find((statement) =>
+      ([] as string[]).concat(statement.Action).includes('bedrock-agentcore:InvokeHarness'),
+    );
+    expect(JSON.stringify(harnessStatement?.Resource)).toContain('Agentdeckgenerator');
+    expect(JSON.stringify(harnessStatement?.Resource)).not.toContain('Agentreportgenerator');
+    // No control plane.
+    expect(policy).not.toContain('bedrock-agentcore-control');
+    expect(policy).not.toContain('CreateHarness');
+    expect(policy).not.toContain('iam:PassRole');
+  });
+
+  it('creates no deck job without a deck_generator agent', () => {
+    const { foundation, template } = synth();
+    expect(foundation.deckGenerator).toBeUndefined();
+    expect(foundation.deckJob).toBeUndefined();
+    const functions = JSON.stringify(template.findResources('AWS::Lambda::Function'));
+    expect(functions).not.toContain('slide deck');
+  });
+
+  function themeSeed(template: Template): Record<string, unknown> | undefined {
+    const resources = template.findResources('Custom::AWS');
+    const entry = Object.entries(resources).find(([id]) => id.startsWith('WorkloadDeckThemeSeed'));
+    return entry?.[1] as Record<string, unknown> | undefined;
+  }
+
+  it('seeds an empty theme by default so removing a theme restores the default look', () => {
+    const { template } = synthWithDeck();
+    const seed = JSON.stringify(themeSeed(template));
+    expect(seed).toContain('DECK_THEME');
+    expect(seed).toContain('{\\\"S\\\":\\\"{}\\\"}');
+  });
+
+  it('seeds the workload theme and rejects an invalid one at synth', () => {
+    const stack = new Stack(new App(), 'Themed');
+    new AgenticFoundation(stack, 'Workload', {
+      workloadName: 'w',
+      defaultModelId: MODEL_ID,
+      agents: [
+        { name: 'report_generator', instructions: 'brief' },
+        { name: 'deck_generator', instructions: 'slides' },
+      ],
+      deckTheme: { fontFace: 'Arial', colors: { primary: '5B0E2D' } },
+    });
+    expect(JSON.stringify(themeSeed(Template.fromStack(stack)))).toContain('5B0E2D');
+    expect(
+      () =>
+        new AgenticFoundation(new Stack(new App(), 'Bad'), 'Workload', {
+          workloadName: 'w',
+          defaultModelId: MODEL_ID,
+          agents: [
+            { name: 'report_generator', instructions: 'brief' },
+            { name: 'deck_generator', instructions: 'slides' },
+          ],
+          deckTheme: { colors: { primary: 'red' } },
+        }),
+    ).toThrow(/deckTheme is invalid:\n  colors\.primary/);
+  });
+
+  it('warns when a theme is set without a deck_generator', () => {
+    const stack = new Stack(new App(), 'NoDeck');
+    new AgenticFoundation(stack, 'Workload', {
+      workloadName: 'w',
+      defaultModelId: MODEL_ID,
+      agents: [{ name: 'report_generator', instructions: 'brief' }],
+      deckTheme: { fontFace: 'Arial' },
+    });
+    Annotations.fromStack(stack).hasWarning('*', Match.stringLikeRegexp('deckTheme is set but no "deck_generator"'));
+    expect(themeSeed(Template.fromStack(stack))).toBeUndefined();
+  });
+
+  it('rejects a deck_generator that declares tools', () => {
+    expect(() => synthWithDeck({ tools: [{ type: 'agentcore_browser' }] })).toThrow(
+      'agent "deck_generator" must declare no tools',
+    );
   });
 });

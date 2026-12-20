@@ -185,6 +185,24 @@ export const RunRecordSchema = z.object({
 });
 export type RunRecord = z.infer<typeof RunRecordSchema>;
 
+/**
+ * A run's report version list. Runs created before editing existed have no
+ * list; synthesize v1 from reportArtifactKey so callers always see ≥1 entry.
+ */
+export function reportVersionsOf(run: Record<string, unknown>): ReportVersion[] {
+  const stored = run.reportVersions;
+  if (Array.isArray(stored) && stored.length > 0) {
+    return stored as ReportVersion[];
+  }
+  return [
+    {
+      version: 1,
+      artifactKey: String(run.reportArtifactKey ?? ''),
+      savedAt: String(run.finishedAt ?? run.startedAt ?? ''),
+    },
+  ];
+}
+
 /** The report pseudo-task id used by the interpreter's final step. */
 export const REPORT_TASK_ID = '__report';
 
@@ -328,6 +346,11 @@ export const tableKeys = {
     pk: `RUN#${runId}`,
     sk: `TASK#${taskId}`,
   }),
+  /** Slide deck for one report version (D-39); lives in the run partition. */
+  deck: (runId: string, version: number) => ({
+    pk: `RUN#${runId}`,
+    sk: `DECK#v${String(version).padStart(6, '0')}`,
+  }),
   /** Per-agent runtime config: deploy-seeded defaults + admin overrides. */
   agentConfig: (agentName: string) => ({
     pk: 'CONFIG',
@@ -343,6 +366,11 @@ export const tableKeys = {
   workerCatalog: () => ({
     pk: 'CONFIG',
     sk: 'WORKER_CATALOG',
+  }),
+  /** Deck branding seeded from the workload's theme file (D-39). */
+  deckTheme: () => ({
+    pk: 'CONFIG',
+    sk: 'DECK_THEME',
   }),
   /** Organization-wide settings (single item per deployment). */
   orgSettings: () => ({
@@ -365,7 +393,54 @@ export const artifactKeys = {
   /** User-edited report revisions (version ≥ 2); v1 is `report`. */
   reportVersion: (workflowId: string, runId: string, version: number) =>
     `artifacts/${workflowId}/${runId}/report.v${version}.md`,
+  /** Slide deck built from report version `version` (D-39). */
+  deckPptx: (workflowId: string, runId: string, version: number) =>
+    `artifacts/${workflowId}/${runId}/deck.v${version}.pptx`,
+  /** The validated deck JSON the .pptx was rendered from. */
+  deckJson: (workflowId: string, runId: string, version: number) =>
+    `artifacts/${workflowId}/${runId}/deck.v${version}.json`,
 } as const;
+
+// ── Slide decks (D-39) ─────────────────────────────────────────────────────
+
+export const DECK_STATUSES = ['pending', 'running', 'succeeded', 'failed'] as const;
+export const DeckStatusSchema = z.enum(DECK_STATUSES);
+export type DeckStatus = z.infer<typeof DeckStatusSchema>;
+
+/**
+ * Minutes after which a pending/running deck job counts as abandoned, so a
+ * new request may replace it (the job Lambda times out well before this).
+ */
+export const DECK_JOB_STALE_MINUTES = 15;
+
+/**
+ * One deck per report version, stored in the run's partition (so deleting
+ * the workflow deletes it). Every job write is conditional on `jobId`, so a
+ * superseded job can never overwrite a newer one's result.
+ */
+export const DeckRecordSchema = z.object({
+  runId: z.string().min(1),
+  /** Report version the deck is built from. */
+  version: z.number().int().min(1),
+  jobId: z.string().min(1),
+  status: DeckStatusSchema,
+  /** The .pptx key, set on success. */
+  artifactKey: z.string().optional(),
+  /** The deck JSON key, set on success. */
+  jsonKey: z.string().optional(),
+  slideCount: z.number().int().min(1).optional(),
+  /** Figures on the slides that do not appear in the report. */
+  warnings: z.array(z.string()).max(20).optional(),
+  /** User-facing failure reason. */
+  error: z.string().max(1_000).optional(),
+  /** Harness turns used: 1, or 2 when a repair turn ran. */
+  attempts: z.number().int().min(1).optional(),
+  requestedBy: z.string().optional(),
+  createdAt: z.string(),
+  startedAt: z.string().optional(),
+  finishedAt: z.string().optional(),
+});
+export type DeckRecord = z.infer<typeof DeckRecordSchema>;
 
 // ── Plan draft progress (planner job records) ──────────────────────────────
 

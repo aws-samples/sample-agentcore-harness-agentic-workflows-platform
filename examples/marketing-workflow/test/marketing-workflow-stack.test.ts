@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import { App, RemovalPolicy } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
@@ -30,10 +31,11 @@ function synth(): Template {
 describe('MarketingWorkflowStack', () => {
   it('provisions the full marketing-workflow workload from configuration alone', () => {
     const template = synth();
-    // 11 agents: planner + product_expert + 5 marketing workers + strategist
+    // 12 agents: planner + product_expert + 5 marketing workers + strategist
     // + report generator + report_chat (API-only, not a worker) +
-    // dynamic_agent (shared harness for planner-defined agents, not a worker).
-    template.resourceCountIs('AWS::BedrockAgentCore::Harness', 11);
+    // dynamic_agent (shared harness for planner-defined agents, not a worker)
+    // + deck_generator (deck job only, not a worker).
+    template.resourceCountIs('AWS::BedrockAgentCore::Harness', 12);
     template.resourceCountIs('AWS::BedrockAgentCore::Gateway', 1);
     // Independent tool targets (D-25): Tavily's hosted MCP server + one
     // Lambda target per executor tool (incl. the Python currency_rates).
@@ -63,7 +65,32 @@ describe('MarketingWorkflowStack', () => {
     expect(workerMap).not.toContain('report_chat');
     expect(workerMap).not.toContain('"planner"');
   });
+  it('keeps deck_generator out of the worker map and lets the router start the deck job (D-39)', () => {
+    const template = synth();
+    const functions = template.findResources('AWS::Lambda::Function');
+    const router = Object.values(functions).find((fn) =>
+      JSON.stringify(fn).includes('workflow/schedule/run/artifact routes'),
+    );
+    const envVars = (router as { Properties: { Environment: { Variables: Record<string, unknown> } } })
+      .Properties.Environment.Variables;
+    expect(JSON.stringify(envVars.WORKER_HARNESS_MAP)).not.toContain('deck_generator');
+    expect(envVars).toHaveProperty('DECK_JOB_FUNCTION_NAME');
+    const deckJob = Object.values(functions).find((fn) =>
+      JSON.stringify(fn).includes('report version → slide deck'),
+    );
+    expect(JSON.stringify(deckJob)).toContain('DECK_HARNESS_ARN');
+  });
 
+  it('seeds the deck theme from -c deckThemeFile (D-39)', () => {
+    const stack = new MarketingWorkflowStack(new App(), 'Themed', {
+      defaultModelId: MODEL_ID,
+      deployWebapp: false,
+      deckThemeFile: path.join(__dirname, '..', 'deck-theme.example.json'),
+    });
+    const seeds = Template.fromStack(stack).findResources('Custom::AWS');
+    const seed = Object.entries(seeds).find(([id]) => id.startsWith('WorkloadDeckThemeSeed'));
+    expect(JSON.stringify(seed?.[1])).toContain('5B0E2D');
+  });
   it('fronts the IAM streaming chat URL with CloudFront OAC as a same-origin /chat/* behavior (D-30)', () => {
     const app = new App();
     const stack = new MarketingWorkflowStack(app, 'WithWebapp', {

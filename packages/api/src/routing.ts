@@ -19,6 +19,8 @@ export type RouteKey =
   | 'getArtifactUrl'
   | 'chatAboutReport'
   | 'putReport'
+  | 'listDecks'
+  | 'createDeck'
   | 'getSettings'
   | 'putAgentConfig'
   | 'putOrgSettings'
@@ -75,6 +77,11 @@ const ROUTES: RouteSpec[] = [
   },
   // Save an edited report as a new version (owner-or-admin in the handler).
   { key: 'putReport', method: 'PUT', segments: ['runs', ':runId', 'report'] },
+  // Slide decks (D-39): one per report version. POST starts the async deck
+  // job (202 + poll, model spend) or returns the existing deck; GET lists
+  // every version's deck and whether the feature is deployed.
+  { key: 'listDecks', method: 'GET', segments: ['runs', ':runId', 'decks'] },
+  { key: 'createDeck', method: 'POST', segments: ['runs', ':runId', 'decks'] },
   // Runtime configuration (D-19): readable by all signed-in users; PUTs are
   // admin-gated in the handler.
   { key: 'getSettings', method: 'GET', segments: ['settings'] },

@@ -1,0 +1,12 @@
+{
+  "fontFace": "Arial",
+  "colors": {
+    "primary": "5B0E2D",
+    "accent": "B5893B",
+    "text": "2B2B2B",
+    "muted": "6E6259",
+    "light": "F6F1EC",
+    "white": "FFFFFF",
+    "rule": "E2D8CF"
+  }
+}

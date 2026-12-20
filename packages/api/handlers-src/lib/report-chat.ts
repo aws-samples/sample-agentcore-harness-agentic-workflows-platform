@@ -23,8 +23,8 @@ import {
   REPORT_TASK_ID,
   applySectionEdits,
   findReportSection,
+  reportVersionsOf,
   tableKeys,
-  type ReportVersion,
 } from '@agentic-platform/plan-schema';
 import {
   loadAgentConfig,
@@ -320,23 +320,9 @@ export function turnLimitError(limit: number): string {
 
 // ── Shared grounding core (router sync route + streaming Function URL) ─────
 
-/**
- * A run's report version list. Runs created before editing existed have no
- * list; synthesize v1 from reportArtifactKey so callers always see ≥1 entry.
- */
-export function reportVersionsOf(run: Record<string, unknown>): ReportVersion[] {
-  const stored = run.reportVersions;
-  if (Array.isArray(stored) && stored.length > 0) {
-    return stored as ReportVersion[];
-  }
-  return [
-    {
-      version: 1,
-      artifactKey: String(run.reportArtifactKey ?? ''),
-      savedAt: String(run.finishedAt ?? run.startedAt ?? ''),
-    },
-  ];
-}
+// A run's report version list now lives in plan-schema (shared with the
+// deck job); re-exported so existing imports keep working.
+export { reportVersionsOf };
 
 export async function readArtifact(
   bucket: string,

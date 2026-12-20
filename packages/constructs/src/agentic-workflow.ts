@@ -645,7 +645,8 @@ export class AgenticWorkflow extends Construct {
   }
 }
 
-function handlersRoot(): string {
+/** Directory holding the esbuild handler bundles (dist/handlers). */
+export function handlersRoot(): string {
   const candidates = [
     // Compiled library: dist/src/*.js → dist/handlers
     path.join(__dirname, '..', 'handlers'),
